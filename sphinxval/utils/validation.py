@@ -725,6 +725,51 @@ def write_partition_df(df, name, verbose=True):
         verbose=verbose)
 
 
+def read_all_partitions_with_new_rows(df, name):
+    """ RETURN EXACTLY WHAT read_all_partitions(name) WOULD RETURN AFTER
+        write_partition_df(df, name) -- WITHOUT WRITING ANYTHING TO DISK.
+        LETS intuitive_validation RUN ITS METRICS ON FULL HISTORY BEFORE
+        PERSISTING THIS RUN'S ROWS, SO A CRASH IN THE METRICS LEAVES THE
+        PARTITION STORE UNTOUCHED AND A RETRY REGENERATES EVERYTHING
+        (INCLUDING DUM PROFILES, WHICH EXIST ONLY IN MEMORY).
+
+        EACH MONTH THAT df ADDS ROWS TO IS BUILT THE SAME WAY
+        partition_io.write_partition_df BUILDS IT (EXISTING ROWS, THEN NEW
+        ROWS, SAME TYPE CONVERSIONS) AND ROUND-TRIPPED THROUGH AN IN-MEMORY
+        PARQUET BUFFER, SO COLUMN TYPES AND ROW ORDER MATCH A WRITE FOLLOWED
+        BY A RE-READ. ROWS WITH NO "Prediction Window Start" ARE DROPPED,
+        AS write_partition_df'S MONTHLY GROUPBY ALSO DROPS THEM.
+    """
+    import glob
+    import io
+
+    partition_dir = os.path.join(config.partitionpath, name)
+    frames = {}
+    if os.path.isdir(partition_dir):
+        for f in sorted(glob.glob(os.path.join(partition_dir, "*.parquet"))):
+            frames[os.path.basename(f)] = partition_io._read_table_safe(f)[0]
+
+    if not df.empty:
+        safe_df = partition_io.units_columns_to_string(df)
+        safe_df = partition_io.datetime_columns_to_consistent_type(safe_df)
+        month_key = pd.to_datetime(safe_df['Prediction Window Start']).dt.strftime('%Y-%m')
+        for key, group_df in safe_df.groupby(month_key):
+            fname = name + '_' + key + '.parquet'
+            if fname in frames:
+                existing_df = partition_io.datetime_columns_to_consistent_type(frames[fname])
+                combined_df = pd.concat([existing_df, group_df], ignore_index=True)
+            else:
+                combined_df = group_df
+            buf = io.BytesIO()
+            combined_df.to_parquet(buf, index=False)
+            buf.seek(0)
+            frames[fname] = partition_io._read_table_safe(buf)[0]
+
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat([frames[k] for k in sorted(frames)], ignore_index=True)
+
+
 def read_all_partitions(name, columns=None):
     """ See partition_io.read_all_partitions -- this wrapper supplies
         config.partitionpath automatically. """
@@ -4115,39 +4160,10 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
         logger.debug("RESUME: Completed index-based duplicate check.")
     ### RESUME COMPLETED
 
-    #WRITE ONLY THIS RUN'S NEW, DEDUPED ROWS AS A PARTITION -- NEVER A
-    #FULL REWRITE OF ALL HISTORY, AND NEVER write_df (PICKLE) ON A
-    #FULL-HISTORY DATAFRAME.
-    #
-    #CRITICAL ORDERING: THIS DATA WRITE MUST HAPPEN *BEFORE* THE INDEX/
-    #METADATA UPDATE BELOW.
-    logger.info("DEBUG: Last Trigger Time dtype = %s" % df['Last Trigger Time'].dtype)
-    logger.info("DEBUG: Last Trigger Time value types = %s" % df['Last Trigger Time'].apply(lambda x: x.__class__.__name__).value_counts().to_dict())
-    logger.info("DEBUG: Last Trigger Time literal 'NaT' string count = %d" % (df['Last Trigger Time'] == 'NaT').sum())
-
-
-    write_partition_df(df, "SPHINX_evaluated")
-    logger.debug("Wrote new SPHINX_evaluated partition for this run.")
-
-    write_partition_df(df_not, "SPHINX_removed")
-    logger.debug("Wrote new SPHINX_removed partition for this run.")
-
+    #UNION THIS RUN'S MODELS/ENERGY CHANNELS/THRESHOLDS WITH THE SMALL
+    #PERSISTED METADATA STATE. COMPUTED HERE, BEFORE THE METRICS (WHICH
+    #LOOP OVER THESE LISTS), BUT ONLY WRITTEN TO DISK AFTER THEY SUCCEED.
     if resuming:
-        #APPEND NEW ROWS' HASHES TO THE PERSISTED INDEX SO FUTURE RUNS
-        #DON'T NEED TO RE-DERIVE THEM FROM FULL HISTORICAL DATA. ONLY
-        #REACHED AFTER THE DATA ITSELF HAS BEEN SUCCESSFULLY WRITTEN
-        #ABOVE -- SEE THE ORDERING NOTE THERE.
-        if index_df is None or index_df.empty:
-            updated_index = new_index_rows
-        else:
-            updated_index = pd.concat([index_df, new_index_rows], ignore_index=True)
-        if not os.path.isdir(config.partitionpath):
-            os.makedirs(config.partitionpath)
-        updated_index.to_parquet(index_path, index=False)
-
-        #UNION THIS RUN'S MODELS/ENERGY CHANNELS/THRESHOLDS WITH THE SMALL
-        #PERSISTED METADATA STATE -- NO FULL DATAFRAME NEEDED FOR THIS
-        metadata_path = os.path.join(config.partitionpath, "SPHINX_metadata.pkl")
         prev_models = resume_metadata['models'] if resume_metadata else []
         prev_energy_channels = resume_metadata['energy_channels'] if resume_metadata else []
         prev_thresholds = resume_metadata['thresholds'] if resume_metadata else {}
@@ -4159,20 +4175,22 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
             merged_thresholds[ek] = sorted(set(merged_thresholds.get(ek, [])) | set(tks))
         all_observed_thresholds = merged_thresholds
 
-        resume.write_metadata(metadata_path, model_names, all_energy_channels, all_observed_thresholds)
-
-    ### RESUME COMPLETED
-
-    # RECONSTRUCT FULL-HISTORY df FOR METRICS CALCULATION AND THE RETURN
-    # VALUE. calculate_intuitive_metrics STILL NEEDS FULL HISTORY
-    # THIS RECONSTRUCTION USES A BOUNDED COLUMNAR PARQUET READ
-    # (NOT THE OLD PICKLE ROUND-TRIP), SO IT DOES NOT REINTRODUCE THE
-    # ORIGINAL MemoryError SOURCE.
+    #NOTHING IS WRITTEN TO THE PARTITION STORE UNTIL THE METRICS AND THE
+    #PROFILE OUTPUT HAVE SUCCEEDED. PREVIOUSLY THE PARTITIONS, INDEX AND
+    #METADATA WERE WRITTEN FIRST. A CRASH IN THE METRICS THEN LEFT THIS
+    #RUN'S ROWS IN THE STORE AND THE INDEX, SO A RETRY SKIPPED THEM AS
+    #ALREADY PROCESSED, WHILE THEIR PROFILES (DUM PROFILES EXIST ONLY IN
+    #MEMORY) WERE NEVER SAVED CAUSING A KeyError IN
+    #time_profile_intuitive_metrics ON THE RETRY (SEEN FOR 2020-12).
+    #
+    #FULL HISTORY FOR THE METRICS = EXISTING PARTITIONS PLUS THIS RUN'S NOT-
+    #YET-WRITTEN ROWS, BUILT TO MATCH EXACTLY WHAT A WRITE FOLLOWED BY A
+    #RE-READ WOULD RETURN (SEE read_all_partitions_with_new_rows).
     if resuming:
-        logger.info("Reconstructing full-history dataframe from partitions "
-            "for metrics calculation.")
+        logger.info("Reconstructing full-history dataframe (existing "
+            "partitions plus this run's unwritten rows) for metrics calculation.")
         try:
-            full_df = read_all_partitions("SPHINX_evaluated")
+            full_df = read_all_partitions_with_new_rows(df, "SPHINX_evaluated")
         except MemoryError:
             logger.error("MemoryError reconstructing full-history dataframe "
                 "from partitions for metrics calculation. Total history has "
@@ -4197,8 +4215,38 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
     #Record explanatory information to the log
     validation_explanation()
 
-    #Record explanatory information to the log
-    validation_explanation()
+    #KEEP THIS RUN'S ROWS -- ONLY REACHED IF EVERYTHING ABOVE SUCCEEDED.
+    #WRITE ONLY THIS RUN'S NEW, DEDUPED ROWS AS A PARTITION -- NEVER A
+    #FULL REWRITE OF ALL HISTORY, AND NEVER write_df (PICKLE) ON A
+    #FULL-HISTORY DATAFRAME.
+    #
+    #CRITICAL ORDERING: THIS DATA WRITE MUST HAPPEN *BEFORE* THE INDEX/
+    #METADATA UPDATE BELOW.
+    logger.info("DEBUG: Last Trigger Time dtype = %s" % df['Last Trigger Time'].dtype)
+    logger.info("DEBUG: Last Trigger Time value types = %s" % df['Last Trigger Time'].apply(lambda x: x.__class__.__name__).value_counts().to_dict())
+    logger.info("DEBUG: Last Trigger Time literal 'NaT' string count = %d" % (df['Last Trigger Time'] == 'NaT').sum())
+
+    write_partition_df(df, "SPHINX_evaluated")
+    logger.debug("Wrote new SPHINX_evaluated partition for this run.")
+
+    write_partition_df(df_not, "SPHINX_removed")
+    logger.debug("Wrote new SPHINX_removed partition for this run.")
+
+    if resuming:
+        #APPEND NEW ROWS' HASHES TO THE PERSISTED INDEX SO FUTURE RUNS
+        #DON'T NEED TO RE-DERIVE THEM FROM FULL HISTORICAL DATA. ONLY
+        #REACHED AFTER THE DATA ITSELF HAS BEEN SUCCESSFULLY WRITTEN
+        #ABOVE -- SEE THE ORDERING NOTE THERE.
+        if index_df is None or index_df.empty:
+            updated_index = new_index_rows
+        else:
+            updated_index = pd.concat([index_df, new_index_rows], ignore_index=True)
+        if not os.path.isdir(config.partitionpath):
+            os.makedirs(config.partitionpath)
+        updated_index.to_parquet(index_path, index=False)
+
+        metadata_path = os.path.join(config.partitionpath, "SPHINX_metadata.pkl")
+        resume.write_metadata(metadata_path, model_names, all_energy_channels, all_observed_thresholds)
 
     logger.info("intuitive_validation: Validation process complete.")
 
