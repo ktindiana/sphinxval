@@ -3944,42 +3944,33 @@ def calculate_intuitive_metrics(df, model_names, all_energy_channels,
     awt_dict = metrics_dicts.initialize_awt_dict() #Advanced Warning Time #All, First
     last_data_to_issue_dict = metrics_dicts.initialize_time_dict() #All
 
+    # SPLIT THE ROWS BY (model, energy channel, flux threshold) ONCE, SO THAT THE METRICS FUNCTIONS ARE NOT REPEATEDLY FILTERING THE FULL DATAFRAME.
+    group_rows = df.groupby(['Model', 'Energy Channel Key', 'Threshold Key'], sort=False).indices
+    no_rows = df.iloc[0:0] # EMPTY DATAFRAME
     for model in model_names:
         for ek in all_energy_channels:
             for tk in all_observed_thresholds[ek]:
                 logging.info("Calculating metrics for " + model + ", " + ek + ", " + tk)
+                positions = group_rows.get((model, ek, tk))
+                df_mtk = df.iloc[positions] if positions is not None else no_rows
 
-                probability_intuitive_metrics(df, probability_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                point_intensity_intuitive_metrics(df, point_intensity_dict,
-                    model, ek, tk, validation_type, uncertainty)
-                peak_intensity_intuitive_metrics(df, peak_intensity_dict,
-                    model,ek,tk, validation_type, uncertainty)
-                peak_intensity_max_intuitive_metrics(df,
-                    peak_intensity_max_dict,model,ek,tk, validation_type, uncertainty)
-                fluence_intuitive_metrics(df,fluence_dict, model,ek,tk,
-                    validation_type, uncertainty)
-                threshold_crossing_intuitive_metrics(df, thresh_cross_dict,
-                    model,ek,tk, validation_type, uncertainty)
-                start_time_intuitive_metrics(df, start_time_dict,
-                    model,ek,tk, validation_type, uncertainty)
-                end_time_intuitive_metrics(df, end_time_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                duration_intuitive_metrics(df, duration_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                peak_intensity_time_intuitive_metrics(df,
-                    peak_intensity_time_dict,model,ek,tk, validation_type, uncertainty)
-                peak_intensity_max_time_intuitive_metrics(df,
-                    peak_intensity_max_time_dict,model,ek,tk, validation_type, uncertainty)
-                all_clear_intuitive_metrics(df, all_clear_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                time_profile_intuitive_metrics(df, profile_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                max_flux_in_pred_win_metrics(df, max_dict, model,ek,tk,
-                    validation_type, uncertainty)
-                awt_metrics(df, awt_dict, model, ek, tk, validation_type)
-                last_data_to_issue_intuitive_metrics(df, last_data_to_issue_dict,model,ek,tk,
-                    validation_type)
+                probability_intuitive_metrics(df_mtk, probability_dict, model, ek, tk, validation_type, uncertainty)
+                point_intensity_intuitive_metrics(df_mtk, point_intensity_dict, model, ek, tk, validation_type, uncertainty)
+                peak_intensity_intuitive_metrics(df_mtk, peak_intensity_dict, model, ek, tk, validation_type, uncertainty)
+                peak_intensity_max_intuitive_metrics(df_mtk, peak_intensity_max_dict, model, ek, tk, validation_type, uncertainty)
+                fluence_intuitive_metrics(df_mtk,fluence_dict, model, ek, tk, validation_type, uncertainty)
+                threshold_crossing_intuitive_metrics(df_mtk, thresh_cross_dict, model,ek,tk, validation_type, uncertainty)
+                start_time_intuitive_metrics(df_mtk, start_time_dict, model, ek, tk, validation_type, uncertainty)
+                end_time_intuitive_metrics(df_mtk, end_time_dict, model, ek, tk, validation_type, uncertainty)
+                duration_intuitive_metrics(df_mtk, duration_dict, model, ek, tk, validation_type, uncertainty)
+                peak_intensity_time_intuitive_metrics(df_mtk, peak_intensity_time_dict,model,ek,tk, validation_type, uncertainty)
+                peak_intensity_max_time_intuitive_metrics(df_mtk, peak_intensity_max_time_dict,model,ek,tk, validation_type, uncertainty)
+                all_clear_intuitive_metrics(df_mtk, all_clear_dict, model, ek, tk, validation_type, uncertainty)
+                time_profile_intuitive_metrics(df_mtk, profile_dict, model, ek, tk, validation_type, uncertainty)
+                max_flux_in_pred_win_metrics(df_mtk, max_dict, model, ek, tk, validation_type, uncertainty)
+                awt_metrics(df_mtk, awt_dict, model, ek, tk, validation_type)
+                last_data_to_issue_intuitive_metrics(df_mtk, last_data_to_issue_dict,model,ek,tk, validation_type)
+
     logger.info("Completed calculating all metrics.")
     prob_metrics_df = pd.DataFrame(probability_dict)
     point_intensity_metrics_df = pd.DataFrame(point_intensity_dict)
