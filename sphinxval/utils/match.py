@@ -2561,7 +2561,7 @@ def match_sep_end_time(sphinx, observation_obj, thresh, is_win_overlap,
 
 
 ######## DERIVED QUANTITIES ########
-# MANY FORECASTS IN A RUN SHARE THE SAME OBSERVATION PROFILE FILES, 
+# MANY FORECASTS IN A RUN SHARE THE SAME OBSERVATION PROFILE FILES,
 # AND PARSING THEM AND IMMEDIATELY DISCARDING THEM WASTES TIME.
 # CLEARED AT THE START OF EACH match_all_forecasts CALL.
 _TIME_PROFILE_CACHE = {}
@@ -3836,6 +3836,8 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                     logger.info(f"MATCH PROGRESS: Matched {ii} out of {n_tot} forecasts for {model} and {energy_key}.")
  
                 sphinx = evaluated_sphinx[model][energy_key][ii]
+                # True ONCE THE INNER LOOP BODY HAS RUN (SEE calculate_derived_quantities BELOW)
+                matched_any = False
 
                 for fcast_thresh in sphinx.thresholds:
                     #already accounts for mismatch and whether observations
@@ -3926,8 +3928,12 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                             sphinx.prediction_window_sep_overlap[thresh_key][i],
                             sphinx.is_source_flare[i],
                             sphinx.is_source_cme[i])
+                        matched_any = True
 
-                        derived_status = calculate_derived_quantities(sphinx)
+                # THE DERIVED QUANTITIES DON'T DEPEND ON THE THRESHOLD OR OBSERVATION IN THE LOOPS,
+                # SO CALCULATE THEM ONCE PER FORECAST, AFTER THE LOOPS.
+                if matched_any:
+                    derived_status = calculate_derived_quantities(sphinx)
 
                 #Save the SPHINX object with all of the forecasted and matched
                 #observation values to a dictionary organized by energy channel
