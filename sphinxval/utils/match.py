@@ -2561,12 +2561,30 @@ def match_sep_end_time(sphinx, observation_obj, thresh, is_win_overlap,
 
 
 ######## DERIVED QUANTITIES ########
+# MANY FORECASTS IN A RUN SHARE THE SAME OBSERVATION PROFILE FILES, 
+# AND PARSING THEM AND IMMEDIATELY DISCARDING THEM WASTES TIME.
+# CLEARED AT THE START OF EACH match_all_forecasts CALL.
+_TIME_PROFILE_CACHE = {}
+_TIME_PROFILE_CACHE_MAX = 256
+
+
 def read_in_time_profiles(sphinx):
     """ Read in the time profiles matched in the sphinx object.
-        Return as a dataframe.
-        
+        Return as a dataframe. CACHED BY PROFILE FILE LIST (SEE ABOVE).
     """
-    obs_time_profiles = sphinx.observed_sep_profiles
+    key = tuple(sphinx.observed_sep_profiles)
+    tpdf = _TIME_PROFILE_CACHE.get(key)
+    if tpdf is None:
+        tpdf = _read_in_time_profiles_uncached(key)
+        if len(_TIME_PROFILE_CACHE) >= _TIME_PROFILE_CACHE_MAX:
+            # DROP THE OLDEST ENTRY (DICTS KEEP INSERTION ORDER)
+            _TIME_PROFILE_CACHE.pop(next(iter(_TIME_PROFILE_CACHE)))
+        _TIME_PROFILE_CACHE[key] = tpdf
+    return tpdf
+
+
+def _read_in_time_profiles_uncached(obs_time_profiles):
+    """ THE ORIGINAL read_in_time_profiles BODY: PARSE THE GIVEN PROFILE FILE LIST. """
     all_dates = []
     all_fluxes = []
     for tp in obs_time_profiles: #Can be multiple obs files
@@ -3786,6 +3804,7 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
     #All observed values needed for matching, organized by
     #energy channel and threshold
     #Output as a pandas dataframe containing all observed values
+    _TIME_PROFILE_CACHE.clear()
     logger.info("Compiling all observations into a dataframe.")
 
     obs_values = compile_all_obs(all_energy_channels, obs_objs)
@@ -3944,4 +3963,6 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
     logger.info("The revision process is complete. All forecast-to-observation "
         "matches have been finalized.")
 
+    # FREE THE PARSED PROFILES BEFORE THE METRICS, WHICH NEED THE MEMORY
+    _TIME_PROFILE_CACHE.clear()
     return evaluated_sphinx, removed_sphinx, all_obs_thresholds, observed_sep_events
