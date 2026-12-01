@@ -718,6 +718,32 @@ def _units_columns_from_string(df):
     return partition_io.units_columns_from_string(df)
 
 
+def _units_columns_from_string_inplace(df):
+    """ SAME VALUES AS partition_io.units_columns_from_string(df) IN EVERY UNITS COLUMN (EACH
+        STRING CONVERTED BY partition_io._convert_string_to_units, None WHERE THE VALUE IS
+        None/NaN), BUT:
+          - df IS CHANGED IN PLACE AND RETURNED IMMEDIATELY.
+          - EACH DISTINCT STRING IS PARSED ONCE AND ITS ROWS SHARE THAT ONE UNIT OBJECT.
+    """
+    if df.empty:
+        # NOTHING TO SAVE; THE ORIGINAL GIVES EMPTY COLUMNS ITS OWN DTYPES, SO JUST USE IT
+        return partition_io.units_columns_from_string(df)
+    for col in UNITS_COLUMNS:
+        if col not in df.columns:
+            continue
+        values = df[col].values
+        converted = np.empty(len(values), dtype=object)        # None WHERE NOT FILLED BELOW
+        parsed = {}
+        for i in np.flatnonzero(~pd.isnull(values)):
+            val = values[i]
+            unit = parsed.get(val)
+            if unit is None:
+                unit = parsed[val] = partition_io._convert_string_to_units(val)
+            converted[i] = unit
+        df[col] = converted
+    return df
+
+
 def write_partition_df(df, name, verbose=True):
     """ See partition_io.write_partition_df -- this wrapper supplies
         config.partitionpath automatically. """
@@ -4199,7 +4225,8 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
                 "needs to become truly incremental rather than reading full "
                 "history each run.")
             raise
-        full_df = _units_columns_from_string(full_df)
+        # IN PLACE, PARSING EACH DISTINCT UNIT STRING ONCE (SEE _units_columns_from_string_inplace)
+        full_df = _units_columns_from_string_inplace(full_df)
     else:
         full_df = df
 
