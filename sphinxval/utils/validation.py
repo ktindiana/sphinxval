@@ -12,6 +12,7 @@ from . import validation_json_handler as vjson
 from . import metrics_dicts
 from . import uncertainties
 from . import dums
+from . import memory_diagnostics as memdiag
 import matplotlib.pylab as plt
 from scipy.stats import pearsonr
 import statistics
@@ -45,74 +46,17 @@ logger = logging.getLogger(__name__)
 mpl_logger = logging.getLogger("matplotlib")
 mpl_logger.setLevel(logging.WARNING)
 
-# MEMORY LOGGING, OFF UNLESS SPHINX_MEMDIAG=1 (SPHINX_MEMDIAG_TRACE=1 ALSO TRACES ALLOCATIONS, SLOWLY).
-_MEMDIAG = os.environ.get('SPHINX_MEMDIAG') == '1'
-_MEMDIAG_TRACE = _MEMDIAG and os.environ.get('SPHINX_MEMDIAG_TRACE') == '1'
-# SKIP THE tracemalloc SNAPSHOT IF tracemalloc ITSELF USES MORE THAN THIS MANY GB
-_MEMDIAG_MAX_TRACE_GB = 3.0
-
-
-def _memdiag(label):
-    """ LOG THIS PROCESS'S CURRENT AND PEAK MEMORY (ONLY WITH SPHINX_MEMDIAG=1) """
-    if not _MEMDIAG:
-        return
-    with open('/proc/self/status') as f:
-        status = f.read()
-    get = lambda key: int(status.split(key + ':')[1].split()[0]) / 2**20
-    logger.info("MEMDIAG %s: RSS %.2f GB, peak %.2f GB" % (label, get('VmRSS'), get('VmHWM')))
-
-
-def _memdiag_pass_start(vtype):
-    """ LOG MEMORY AT THE START OF A PASS; START tracemalloc AT THE First PASS IF ASKED """
-    if not _MEMDIAG:
-        return
-    _memdiag("start of %s pass" % vtype)
-    if vtype == "First" and _MEMDIAG_TRACE:
-        import tracemalloc
-        # KEEP 12 FRAMES SO EACH TRACE REACHES THE sphinxval CODE
-        tracemalloc.start(12)
-        logger.info("MEMDIAG tracemalloc started")
-
-
-def _memdiag_pass_end(vtype):
-    """ LOG MEMORY AT THE END OF A PASS; AT THE END OF Max, LOG WHAT tracemalloc FOUND """
-    if not _MEMDIAG:
-        return
-    import tracemalloc
-    _memdiag("end of %s pass" % vtype)
-    if tracemalloc.is_tracing():
-        cur, peak = tracemalloc.get_traced_memory()
-        own = tracemalloc.get_tracemalloc_memory() / 2**30
-        logger.info("MEMDIAG tracemalloc after %s: live traced %.2f GB, traced peak %.2f GB, "
-            "tracemalloc's own memory %.2f GB" % (vtype, cur / 2**30, peak / 2**30, own))
-        if vtype == "Max":
-            if own <= _MEMDIAG_MAX_TRACE_GB:
-                snap = tracemalloc.take_snapshot()
-                for stat in snap.statistics('lineno')[:15]:
-                    logger.info("MEMDIAG live since First start: %s" % stat)
-                for stat in snap.statistics('traceback')[:10]:
-                    logger.info("MEMDIAG largest block traceback (%.2f GB, %d blocks):"
-                        % (stat.size / 2**30, stat.count))
-                    for line in stat.traceback.format():
-                        logger.info("MEMDIAG     %s" % line)
-                del snap
-            else:
-                logger.info("MEMDIAG snapshot skipped: tracemalloc's own memory above %.1f GB"
-                    % _MEMDIAG_MAX_TRACE_GB)
-            tracemalloc.stop()
-            logger.info("MEMDIAG tracemalloc stopped")
-
 
 def _release_memory_after_pass(vtype):
     """ FREE THE GARBAGE A METRICS PASS LEAVES BEHIND (gc.collect), THEN RETURN THE FREED
     MEMORY TO THE OPERATING SYSTEM (malloc_trim). """
 
     unreachable = gc.collect()
-    _memdiag("end of %s pass, after gc.collect (%d unreachable objects)" % (vtype, unreachable))
+    memdiag.log("end of %s pass, after gc.collect (%d unreachable objects)" % (vtype, unreachable))
     try:
         import ctypes
         released = ctypes.CDLL("libc.so.6").malloc_trim(0)
-        _memdiag("end of %s pass, after malloc_trim (returned memory: %s)" % (vtype, bool(released)))
+        memdiag.log("end of %s pass, after malloc_trim (returned memory: %s)" % (vtype, bool(released)))
     except Exception as e:
         logger.info("malloc_trim not available: %s" % e)
 
@@ -4023,7 +3967,7 @@ def calculate_intuitive_metrics(df, model_names, all_energy_channels,
         for ek in all_energy_channels:
             for tk in all_observed_thresholds[ek]:
                 logging.info("Calculating metrics for " + model + ", " + ek + ", " + tk)
-                _memdiag("combination " + (validation_type or "All") + " | " + model + " | " + ek + " | " + tk)
+                memdiag.log("combination " + (validation_type or "All") + " | " + model + " | " + ek + " | " + tk)
                 positions = group_rows.get((model, ek, tk))
                 df_mtk = df.iloc[positions] if positions is not None else no_rows
 
@@ -4194,7 +4138,7 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
 
     """
     logger.info("Beginning validation process.")
-    _memdiag("start of intuitive_validation")
+    memdiag.log("start of intuitive_validation")
     # Make sure the output directories exist
     prepare_outdirs()
 
@@ -4218,7 +4162,7 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
     #Add the duplicates discarded from df
     df_not = pd.concat([df_not,duplicate_df])
     logger.info("Completed filling removed_sphinx dataframe. ")
-    _memdiag("after filling evaluated and removed dataframes")
+    memdiag.log("after filling evaluated and removed dataframes")
 
     # Putting DUMs before Resume so that we limit duplicates and for the automated sphinx we will create DUMs for only
     # the new triggers
@@ -4228,7 +4172,7 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
         # CAPTURES df WITH DUMS INCLUDED AND DUPLICATES REMOVED.
         logger.info("Running DUM model Workflow")
         df, dum_profs = dums.feeder_from_sphinx(df)
-        _memdiag("after DUM workflow")
+        memdiag.log("after DUM workflow")
  
         model_names = resume.identify_unique(df, 'Model')
         all_energy_channels = resume.identify_unique(df, 'Energy Channel Key')
@@ -4298,9 +4242,9 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
         full_df = df
 
     #NOTE: profile_output ONLY NEEDS THIS RUN'S NEW ROWS, NOT FULL HISTORY
-    _memdiag("after full-history rebuild")
+    memdiag.log("after full-history rebuild")
     profile_output(df, r_obs, r_mod, dum_profs)
-    _memdiag("after profile_output")
+    memdiag.log("after profile_output")
 
     validation_type = ["All","First", "Last", "Max", "Mean"]
     # SET ASIDE THE LONG-LIVED OBJECTS (gc.freeze) SO THAT, WITH THE CLEANUP AFTER EACH PASS,
@@ -4311,10 +4255,10 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
     logger.info("gc.freeze(): %d objects set aside for the metrics passes" % gc.get_freeze_count())
     for type in validation_type:
         logger.info("-----------Starting validation of " + type +" forecasts-------------")
-        _memdiag_pass_start(type)
+        memdiag.pass_start(type)
         calculate_intuitive_metrics(full_df, model_names, all_energy_channels,
                 all_observed_thresholds, type, uncertainty=uncertainty)
-        _memdiag_pass_end(type)
+        memdiag.pass_end(type)
         _release_memory_after_pass(type)
     gc.unfreeze()
 
