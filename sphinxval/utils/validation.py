@@ -12,6 +12,7 @@ from . import validation_json_handler as vjson
 from . import metrics_dicts
 from . import uncertainties
 from . import dums
+from . import memory_diagnostics as memdiag
 import matplotlib.pylab as plt
 from scipy.stats import pearsonr
 import statistics
@@ -27,6 +28,7 @@ import sklearn.metrics as skl
 import os.path
 import glob
 import logging
+import gc
 import pickle
 import json
 
@@ -43,6 +45,20 @@ __email__ = "kathryn.whitman@nasa.gov"
 logger = logging.getLogger(__name__)
 mpl_logger = logging.getLogger("matplotlib")
 mpl_logger.setLevel(logging.WARNING)
+
+
+def _release_memory_after_pass(vtype):
+    """ FREE THE GARBAGE A METRICS PASS LEAVES BEHIND (gc.collect), THEN RETURN THE FREED
+    MEMORY TO THE OPERATING SYSTEM (malloc_trim). """
+
+    unreachable = gc.collect()
+    memdiag.log("end of %s pass, after gc.collect (%d unreachable objects)" % (vtype, unreachable))
+    try:
+        import ctypes
+        released = ctypes.CDLL("libc.so.6").malloc_trim(0)
+        memdiag.log("end of %s pass, after malloc_trim (returned memory: %s)" % (vtype, bool(released)))
+    except Exception as e:
+        logger.info("malloc_trim not available: %s" % e)
 
 ######### DATAFRAMES CONTAINING OBSERVATIONS AND PREDICTIONS ######
 
@@ -718,11 +734,82 @@ def _units_columns_from_string(df):
     return partition_io.units_columns_from_string(df)
 
 
+def _units_columns_from_string_inplace(df):
+    """ SAME VALUES AS partition_io.units_columns_from_string(df) IN EVERY UNITS COLUMN (EACH
+        STRING CONVERTED BY partition_io._convert_string_to_units, None WHERE THE VALUE IS
+        None/NaN), BUT:
+          - df IS CHANGED IN PLACE AND RETURNED IMMEDIATELY.
+          - EACH DISTINCT STRING IS PARSED ONCE AND ITS ROWS SHARE THAT ONE UNIT OBJECT.
+    """
+    if df.empty:
+        # NOTHING TO SAVE; THE ORIGINAL GIVES EMPTY COLUMNS ITS OWN DTYPES, SO JUST USE IT
+        return partition_io.units_columns_from_string(df)
+    for col in UNITS_COLUMNS:
+        if col not in df.columns:
+            continue
+        values = df[col].values
+        converted = np.empty(len(values), dtype=object)        # None WHERE NOT FILLED BELOW
+        parsed = {}
+        for i in np.flatnonzero(~pd.isnull(values)):
+            val = values[i]
+            unit = parsed.get(val)
+            if unit is None:
+                unit = parsed[val] = partition_io._convert_string_to_units(val)
+            converted[i] = unit
+        df[col] = converted
+    return df
+
+
 def write_partition_df(df, name, verbose=True):
     """ See partition_io.write_partition_df -- this wrapper supplies
         config.partitionpath automatically. """
     return partition_io.write_partition_df(config.partitionpath, df, name,
         verbose=verbose)
+
+
+def read_all_partitions_with_new_rows(df, name):
+    """ RETURN EXACTLY WHAT read_all_partitions(name) WOULD RETURN AFTER
+        write_partition_df(df, name) -- WITHOUT WRITING ANYTHING TO DISK.
+        LETS intuitive_validation RUN ITS METRICS ON FULL HISTORY BEFORE
+        PERSISTING THIS RUN'S ROWS, SO A CRASH IN THE METRICS LEAVES THE
+        PARTITION STORE UNTOUCHED AND A RETRY REGENERATES EVERYTHING
+        (INCLUDING DUM PROFILES, WHICH EXIST ONLY IN MEMORY).
+
+        EACH MONTH THAT df ADDS ROWS TO IS BUILT THE SAME WAY
+        partition_io.write_partition_df BUILDS IT (EXISTING ROWS, THEN NEW
+        ROWS, SAME TYPE CONVERSIONS) AND ROUND-TRIPPED THROUGH AN IN-MEMORY
+        PARQUET BUFFER, SO COLUMN TYPES AND ROW ORDER MATCH A WRITE FOLLOWED
+        BY A RE-READ. ROWS WITH NO "Prediction Window Start" ARE DROPPED,
+        AS write_partition_df'S MONTHLY GROUPBY ALSO DROPS THEM.
+    """
+    import glob
+    import io
+
+    partition_dir = os.path.join(config.partitionpath, name)
+    frames = {}
+    if os.path.isdir(partition_dir):
+        for f in sorted(glob.glob(os.path.join(partition_dir, "*.parquet"))):
+            frames[os.path.basename(f)] = partition_io._read_table_safe(f)[0]
+
+    if not df.empty:
+        safe_df = partition_io.units_columns_to_string(df)
+        safe_df = partition_io.datetime_columns_to_consistent_type(safe_df)
+        month_key = pd.to_datetime(safe_df['Prediction Window Start']).dt.strftime('%Y-%m')
+        for key, group_df in safe_df.groupby(month_key):
+            fname = name + '_' + key + '.parquet'
+            if fname in frames:
+                existing_df = partition_io.datetime_columns_to_consistent_type(frames[fname])
+                combined_df = pd.concat([existing_df, group_df], ignore_index=True)
+            else:
+                combined_df = group_df
+            buf = io.BytesIO()
+            combined_df.to_parquet(buf, index=False)
+            buf.seek(0)
+            frames[fname] = partition_io._read_table_safe(buf)[0]
+
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat([frames[k] for k in sorted(frames)], ignore_index=True)
 
 
 def read_all_partitions(name, columns=None):
@@ -3873,42 +3960,34 @@ def calculate_intuitive_metrics(df, model_names, all_energy_channels,
     awt_dict = metrics_dicts.initialize_awt_dict() #Advanced Warning Time #All, First
     last_data_to_issue_dict = metrics_dicts.initialize_time_dict() #All
 
+    # SPLIT THE ROWS BY (model, energy channel, flux threshold) ONCE, SO THAT THE METRICS FUNCTIONS ARE NOT REPEATEDLY FILTERING THE FULL DATAFRAME.
+    group_rows = df.groupby(['Model', 'Energy Channel Key', 'Threshold Key'], sort=False).indices
+    no_rows = df.iloc[0:0] # EMPTY DATAFRAME
     for model in model_names:
         for ek in all_energy_channels:
             for tk in all_observed_thresholds[ek]:
                 logging.info("Calculating metrics for " + model + ", " + ek + ", " + tk)
+                memdiag.log("combination " + (validation_type or "All") + " | " + model + " | " + ek + " | " + tk)
+                positions = group_rows.get((model, ek, tk))
+                df_mtk = df.iloc[positions] if positions is not None else no_rows
 
-                probability_intuitive_metrics(df, probability_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                point_intensity_intuitive_metrics(df, point_intensity_dict,
-                    model, ek, tk, validation_type, uncertainty)
-                peak_intensity_intuitive_metrics(df, peak_intensity_dict,
-                    model,ek,tk, validation_type, uncertainty)
-                peak_intensity_max_intuitive_metrics(df,
-                    peak_intensity_max_dict,model,ek,tk, validation_type, uncertainty)
-                fluence_intuitive_metrics(df,fluence_dict, model,ek,tk,
-                    validation_type, uncertainty)
-                threshold_crossing_intuitive_metrics(df, thresh_cross_dict,
-                    model,ek,tk, validation_type, uncertainty)
-                start_time_intuitive_metrics(df, start_time_dict,
-                    model,ek,tk, validation_type, uncertainty)
-                end_time_intuitive_metrics(df, end_time_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                duration_intuitive_metrics(df, duration_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                peak_intensity_time_intuitive_metrics(df,
-                    peak_intensity_time_dict,model,ek,tk, validation_type, uncertainty)
-                peak_intensity_max_time_intuitive_metrics(df,
-                    peak_intensity_max_time_dict,model,ek,tk, validation_type, uncertainty)
-                all_clear_intuitive_metrics(df, all_clear_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                time_profile_intuitive_metrics(df, profile_dict,model,ek,tk,
-                    validation_type, uncertainty)
-                max_flux_in_pred_win_metrics(df, max_dict, model,ek,tk,
-                    validation_type, uncertainty)
-                awt_metrics(df, awt_dict, model, ek, tk, validation_type)
-                last_data_to_issue_intuitive_metrics(df, last_data_to_issue_dict,model,ek,tk,
-                    validation_type)
+                probability_intuitive_metrics(df_mtk, probability_dict, model, ek, tk, validation_type, uncertainty)
+                point_intensity_intuitive_metrics(df_mtk, point_intensity_dict, model, ek, tk, validation_type, uncertainty)
+                peak_intensity_intuitive_metrics(df_mtk, peak_intensity_dict, model, ek, tk, validation_type, uncertainty)
+                peak_intensity_max_intuitive_metrics(df_mtk, peak_intensity_max_dict, model, ek, tk, validation_type, uncertainty)
+                fluence_intuitive_metrics(df_mtk,fluence_dict, model, ek, tk, validation_type, uncertainty)
+                threshold_crossing_intuitive_metrics(df_mtk, thresh_cross_dict, model,ek,tk, validation_type, uncertainty)
+                start_time_intuitive_metrics(df_mtk, start_time_dict, model, ek, tk, validation_type, uncertainty)
+                end_time_intuitive_metrics(df_mtk, end_time_dict, model, ek, tk, validation_type, uncertainty)
+                duration_intuitive_metrics(df_mtk, duration_dict, model, ek, tk, validation_type, uncertainty)
+                peak_intensity_time_intuitive_metrics(df_mtk, peak_intensity_time_dict,model,ek,tk, validation_type, uncertainty)
+                peak_intensity_max_time_intuitive_metrics(df_mtk, peak_intensity_max_time_dict,model,ek,tk, validation_type, uncertainty)
+                all_clear_intuitive_metrics(df_mtk, all_clear_dict, model, ek, tk, validation_type, uncertainty)
+                time_profile_intuitive_metrics(df_mtk, profile_dict, model, ek, tk, validation_type, uncertainty)
+                max_flux_in_pred_win_metrics(df_mtk, max_dict, model, ek, tk, validation_type, uncertainty)
+                awt_metrics(df_mtk, awt_dict, model, ek, tk, validation_type)
+                last_data_to_issue_intuitive_metrics(df_mtk, last_data_to_issue_dict,model,ek,tk, validation_type)
+
     logger.info("Completed calculating all metrics.")
     prob_metrics_df = pd.DataFrame(probability_dict)
     point_intensity_metrics_df = pd.DataFrame(point_intensity_dict)
@@ -4059,6 +4138,7 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
 
     """
     logger.info("Beginning validation process.")
+    memdiag.log("start of intuitive_validation")
     # Make sure the output directories exist
     prepare_outdirs()
 
@@ -4082,6 +4162,7 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
     #Add the duplicates discarded from df
     df_not = pd.concat([df_not,duplicate_df])
     logger.info("Completed filling removed_sphinx dataframe. ")
+    memdiag.log("after filling evaluated and removed dataframes")
 
     # Putting DUMs before Resume so that we limit duplicates and for the automated sphinx we will create DUMs for only
     # the new triggers
@@ -4091,6 +4172,7 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
         # CAPTURES df WITH DUMS INCLUDED AND DUPLICATES REMOVED.
         logger.info("Running DUM model Workflow")
         df, dum_profs = dums.feeder_from_sphinx(df)
+        memdiag.log("after DUM workflow")
  
         model_names = resume.identify_unique(df, 'Model')
         all_energy_channels = resume.identify_unique(df, 'Energy Channel Key')
@@ -4115,6 +4197,75 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
         logger.debug("RESUME: Completed index-based duplicate check.")
     ### RESUME COMPLETED
 
+    #UNION THIS RUN'S MODELS/ENERGY CHANNELS/THRESHOLDS WITH THE SMALL
+    #PERSISTED METADATA STATE. COMPUTED HERE, BEFORE THE METRICS (WHICH
+    #LOOP OVER THESE LISTS), BUT ONLY WRITTEN TO DISK AFTER THEY SUCCEED.
+    if resuming:
+        prev_models = resume_metadata['models'] if resume_metadata else []
+        prev_energy_channels = resume_metadata['energy_channels'] if resume_metadata else []
+        prev_thresholds = resume_metadata['thresholds'] if resume_metadata else {}
+
+        model_names = sorted(set(prev_models) | set(model_names))
+        all_energy_channels = sorted(set(prev_energy_channels) | set(all_energy_channels))
+        merged_thresholds = dict(prev_thresholds)
+        for ek, tks in all_observed_thresholds.items():
+            merged_thresholds[ek] = sorted(set(merged_thresholds.get(ek, [])) | set(tks))
+        all_observed_thresholds = merged_thresholds
+
+    #NOTHING IS WRITTEN TO THE PARTITION STORE UNTIL THE METRICS AND THE
+    #PROFILE OUTPUT HAVE SUCCEEDED. PREVIOUSLY THE PARTITIONS, INDEX AND
+    #METADATA WERE WRITTEN FIRST. A CRASH IN THE METRICS THEN LEFT THIS
+    #RUN'S ROWS IN THE STORE AND THE INDEX, SO A RETRY SKIPPED THEM AS
+    #ALREADY PROCESSED, WHILE THEIR PROFILES (DUM PROFILES EXIST ONLY IN
+    #MEMORY) WERE NEVER SAVED CAUSING A KeyError IN
+    #time_profile_intuitive_metrics ON THE RETRY (SEEN FOR 2020-12).
+    #
+    #FULL HISTORY FOR THE METRICS = EXISTING PARTITIONS PLUS THIS RUN'S NOT-
+    #YET-WRITTEN ROWS, BUILT TO MATCH EXACTLY WHAT A WRITE FOLLOWED BY A
+    #RE-READ WOULD RETURN (SEE read_all_partitions_with_new_rows).
+    if resuming:
+        logger.info("Reconstructing full-history dataframe (existing "
+            "partitions plus this run's unwritten rows) for metrics calculation.")
+        try:
+            full_df = read_all_partitions_with_new_rows(df, "SPHINX_evaluated")
+        except MemoryError:
+            logger.error("MemoryError reconstructing full-history dataframe "
+                "from partitions for metrics calculation. Total history has "
+                "grown large enough that even a per-partition read no longer "
+                "fits in memory. This is the point at which calculate_intuitive_metrics "
+                "needs to become truly incremental rather than reading full "
+                "history each run.")
+            raise
+        # IN PLACE, PARSING EACH DISTINCT UNIT STRING ONCE (SEE _units_columns_from_string_inplace)
+        full_df = _units_columns_from_string_inplace(full_df)
+    else:
+        full_df = df
+
+    #NOTE: profile_output ONLY NEEDS THIS RUN'S NEW ROWS, NOT FULL HISTORY
+    memdiag.log("after full-history rebuild")
+    profile_output(df, r_obs, r_mod, dum_profs)
+    memdiag.log("after profile_output")
+
+    validation_type = ["All","First", "Last", "Max", "Mean"]
+    # SET ASIDE THE LONG-LIVED OBJECTS (gc.freeze) SO THAT, WITH THE CLEANUP AFTER EACH PASS,
+    # PYTHON'S GARBAGE COLLECTOR KEEPS UP DURING THE METRICS PASSES (RUN 3 GREW 25 -> 51 GB
+    # WITHOUT THIS). UNFROZEN AFTERWARDS.
+    gc.collect()
+    gc.freeze()
+    logger.info("gc.freeze(): %d objects set aside for the metrics passes" % gc.get_freeze_count())
+    for type in validation_type:
+        logger.info("-----------Starting validation of " + type +" forecasts-------------")
+        memdiag.pass_start(type)
+        calculate_intuitive_metrics(full_df, model_names, all_energy_channels,
+                all_observed_thresholds, type, uncertainty=uncertainty)
+        memdiag.pass_end(type)
+        _release_memory_after_pass(type)
+    gc.unfreeze()
+
+    #Record explanatory information to the log
+    validation_explanation()
+
+    #KEEP THIS RUN'S ROWS -- ONLY REACHED IF EVERYTHING ABOVE SUCCEEDED.
     #WRITE ONLY THIS RUN'S NEW, DEDUPED ROWS AS A PARTITION -- NEVER A
     #FULL REWRITE OF ALL HISTORY, AND NEVER write_df (PICKLE) ON A
     #FULL-HISTORY DATAFRAME.
@@ -4124,7 +4275,6 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
     logger.info("DEBUG: Last Trigger Time dtype = %s" % df['Last Trigger Time'].dtype)
     logger.info("DEBUG: Last Trigger Time value types = %s" % df['Last Trigger Time'].apply(lambda x: x.__class__.__name__).value_counts().to_dict())
     logger.info("DEBUG: Last Trigger Time literal 'NaT' string count = %d" % (df['Last Trigger Time'] == 'NaT').sum())
-
 
     write_partition_df(df, "SPHINX_evaluated")
     logger.debug("Wrote new SPHINX_evaluated partition for this run.")
@@ -4145,60 +4295,8 @@ def intuitive_validation(evaluated_sphinx, removed_sphinx, model_names, all_ener
             os.makedirs(config.partitionpath)
         updated_index.to_parquet(index_path, index=False)
 
-        #UNION THIS RUN'S MODELS/ENERGY CHANNELS/THRESHOLDS WITH THE SMALL
-        #PERSISTED METADATA STATE -- NO FULL DATAFRAME NEEDED FOR THIS
         metadata_path = os.path.join(config.partitionpath, "SPHINX_metadata.pkl")
-        prev_models = resume_metadata['models'] if resume_metadata else []
-        prev_energy_channels = resume_metadata['energy_channels'] if resume_metadata else []
-        prev_thresholds = resume_metadata['thresholds'] if resume_metadata else {}
-
-        model_names = sorted(set(prev_models) | set(model_names))
-        all_energy_channels = sorted(set(prev_energy_channels) | set(all_energy_channels))
-        merged_thresholds = dict(prev_thresholds)
-        for ek, tks in all_observed_thresholds.items():
-            merged_thresholds[ek] = sorted(set(merged_thresholds.get(ek, [])) | set(tks))
-        all_observed_thresholds = merged_thresholds
-
         resume.write_metadata(metadata_path, model_names, all_energy_channels, all_observed_thresholds)
-
-    ### RESUME COMPLETED
-
-    # RECONSTRUCT FULL-HISTORY df FOR METRICS CALCULATION AND THE RETURN
-    # VALUE. calculate_intuitive_metrics STILL NEEDS FULL HISTORY
-    # THIS RECONSTRUCTION USES A BOUNDED COLUMNAR PARQUET READ
-    # (NOT THE OLD PICKLE ROUND-TRIP), SO IT DOES NOT REINTRODUCE THE
-    # ORIGINAL MemoryError SOURCE.
-    if resuming:
-        logger.info("Reconstructing full-history dataframe from partitions "
-            "for metrics calculation.")
-        try:
-            full_df = read_all_partitions("SPHINX_evaluated")
-        except MemoryError:
-            logger.error("MemoryError reconstructing full-history dataframe "
-                "from partitions for metrics calculation. Total history has "
-                "grown large enough that even a per-partition read no longer "
-                "fits in memory. This is the point at which calculate_intuitive_metrics "
-                "needs to become truly incremental rather than reading full "
-                "history each run.")
-            raise
-        full_df = _units_columns_from_string(full_df)
-    else:
-        full_df = df
-
-    #NOTE: profile_output ONLY NEEDS THIS RUN'S NEW ROWS, NOT FULL HISTORY
-    profile_output(df, r_obs, r_mod, dum_profs)
-
-    validation_type = ["All","First", "Last", "Max", "Mean"]
-    for type in validation_type:
-        logger.info("-----------Starting validation of " + type +" forecasts-------------")
-        calculate_intuitive_metrics(full_df, model_names, all_energy_channels,
-                all_observed_thresholds, type, uncertainty=uncertainty)
-
-    #Record explanatory information to the log
-    validation_explanation()
-
-    #Record explanatory information to the log
-    validation_explanation()
 
     logger.info("intuitive_validation: Validation process complete.")
 

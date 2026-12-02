@@ -276,6 +276,14 @@ uncert_boolean = False
 uncert_n_resamples = 10000
 uncert_fraction = 0.75
 
+###Memory diagnostics (LOGGING ONLY: NO RESULT DEPENDS ON THEM; SEE memory_diagnostics.py)
+# LOG THE PROCESS'S MEMORY AT EACH STAGE, PASS AND (MODEL, CHANNEL, THRESHOLD) AS "MEMDIAG" LINES
+memdiag = False
+# ALSO TRACE PYTHON ALLOCATIONS FROM THE First PASS TO THE END OF THE Max PASS (SLOW); NEEDS memdiag = True
+memdiag_trace = False
+# SKIP THE tracemalloc SNAPSHOT IF tracemalloc ITSELF USES MORE THAN THIS MANY GB
+memdiag_max_trace_gb = 3.0
+
 # METRICS TO BE REPORTED AS A PERCENTAGE
 in_percent = ["Mean Percent Error (MPE)",
               "Mean Absolute Percent Error (MAPE)",
