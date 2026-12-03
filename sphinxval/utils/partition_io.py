@@ -426,3 +426,71 @@ def read_partitions_for_date_range(partitionpath, name, date_column,
             return pd.DataFrame()
 
     return pd.concat(frames, ignore_index=True)
+
+
+def read_partitions_for_keys(partitionpath, name, model=None, energy_key=None,
+    thresh_key=None, columns=None):
+    """ Like read_all_partitions, but only the rows for one model, energy
+        channel and/or threshold. Each file's key columns are read first;
+        the rest of the file is read only if it has matching rows.
+
+    INPUT:
+
+        :partitionpath: (string) root directory for partitioned data
+        :name: (string) partitioned dataset name, e.g. "SPHINX_evaluated"
+        :model: (string or None) exact "Model" value, or None for all
+        :energy_key: (string or None) exact "Energy Channel Key" value,
+            or None for all
+        :thresh_key: (string or None) exact "Threshold Key" value, or
+            None for all
+        :columns: (list of string or None) columns to return
+
+    OUTPUT:
+
+        :df: (pandas DataFrame) the matching rows. With no filters, the
+            same as read_all_partitions. If nothing matches, an empty
+            DataFrame with the expected columns.
+    """
+    filters = {col: val for col, val in (("Model", model),
+        ("Energy Channel Key", energy_key), ("Threshold Key", thresh_key))
+        if val is not None}
+    if not filters:
+        return read_all_partitions(partitionpath, name, columns=columns)
+
+    partition_dir = os.path.join(partitionpath, name)
+    if not os.path.isdir(partition_dir):
+        return pd.DataFrame()
+
+    partition_files = sorted(glob.glob(os.path.join(partition_dir, "*.parquet")))
+    if not partition_files:
+        return pd.DataFrame()
+
+    full_columns = None
+    unrequested = []
+    if columns is not None:
+        full_columns = list(columns)
+        for col in filters:
+            if col not in full_columns:
+                full_columns.append(col)
+                unrequested.append(col)
+
+    frames = []
+    for f in partition_files:
+        probe, _ = _read_table_safe(f, columns=list(filters))
+        mask = pd.Series(True, index=probe.index)
+        for col, val in filters.items():
+            mask &= probe[col] == val
+        if not mask.any():
+            continue
+
+        # THE PROBE AND THE FULL READ HAVE THE SAME ROWS IN THE SAME ORDER
+        frame, _ = _read_table_safe(f, columns=full_columns)
+        frame = frame.loc[mask.to_numpy()].drop(columns=unrequested)
+        frames.append(frame)
+
+    if not frames:
+        # NOTHING MATCHED: RETURN AN EMPTY DATAFRAME WITH THE EXPECTED COLUMNS
+        empty_frame, _ = _read_table_safe(partition_files[0], columns=full_columns)
+        return empty_frame.iloc[0:0].drop(columns=unrequested)
+
+    return pd.concat(frames, ignore_index=True)
