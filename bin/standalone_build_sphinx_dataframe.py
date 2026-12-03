@@ -7,7 +7,7 @@ CHANNEL AND/OR THRESHOLD. RUN FROM THE sphinxval FOLDER:
     python bin/standalone_build_sphinx_dataframe.py --Model "SEPMOD" --EnergyChannel "min.10.0.max.-1.0.units.MeV" \
         --Threshold "threshold.10.0.units.1 / (cm2 s sr)"
 
---List SHOWS THE EXACT MODEL, ENERGY CHANNEL AND THRESHOLD NAMES TO USE.
+--List SHOWS THE MODEL, ENERGY CHANNEL, AND FLUX THRESHOLD NAMES TO USE.
 """
 
 import sphinxval.utils.match          # IMPORT FIRST TO AVOID A CIRCULAR IMPORT
@@ -29,8 +29,7 @@ logger = logging.getLogger(__name__)
 KEY_COLUMNS = ['Model', 'Energy Channel Key', 'Threshold Key']
 
 # SAME ROW ORDER AS THE OLD SPHINX_evaluated DATAFRAME
-SORT_COLUMNS = ['Model', 'Energy Channel Key', 'Threshold Key', 'Prediction Window Start',
-    'Forecast Issue Time']
+SORT_COLUMNS = ['Model', 'Energy Channel Key', 'Threshold Key', 'Prediction Window Start', 'Forecast Issue Time']
 
 
 parser = argparse.ArgumentParser()
@@ -56,7 +55,6 @@ def partition_files(partitionpath):
     if not files:
         raise FileNotFoundError('No SPHINX_evaluated partition files in ' + partitionpath)
     return files
-
 
 def all_columns(files):
     """ ALL COLUMN NAMES FOUND IN THE PARTITION FILES, IN ORDER OF FIRST APPEARANCE """
