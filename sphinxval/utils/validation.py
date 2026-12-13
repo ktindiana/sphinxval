@@ -1053,24 +1053,34 @@ def identify_flux_forecast(df, thresh_key, pred_key, validation_type):
     if validation_type == "Mean" or validation_type == "Max":
         return pd.DataFrame()
 
+    #Sort according to forecast issue time
+    df = df.sort_values(by='Forecast Issue Time')
+    print(df[['Forecast Issue Time', pred_key]])
+
     if validation_type == "First":
-        for i in range(len(df)):
-            if pd.isnull(df.iloc[i][pred_key]):
-                continue
-            if df.iloc[i][pred_key] < thresh:
-                continue
-            if df.iloc[i][pred_key] >= thresh:
-                return df.iloc[[i]]
+        print("FIRST")
+        print(df.iloc[[0]][['Forecast Issue Time', pred_key]])
+        return df.iloc[[0]]
+#        for i in range(len(df)):
+#            if pd.isnull(df.iloc[i][pred_key]):
+#                continue
+#            if df.iloc[i][pred_key] < thresh:
+#                continue
+#            if df.iloc[i][pred_key] >= thresh:
+#                return df.iloc[[i]]
 
     if validation_type == "Last":
-        #Search in reverse order checking of forecast
-        for i in range(len(df)-1,-1,-1):
-            if pd.isnull(df.iloc[i][pred_key]):
-                continue
-            if df.iloc[i][pred_key] < thresh:
-                continue
-            if df.iloc[i][pred_key] >= thresh:
-                return df.iloc[[i]]
+        print("LAST")
+        print(df.iloc[[len(df)-1]][['Forecast Issue Time', pred_key]])
+        return df.iloc[[len(df)-1]]
+#        #Search in reverse order checking of forecast
+#        for i in range(len(df)-1,-1,-1):
+#            if pd.isnull(df.iloc[i][pred_key]):
+#                continue
+#            if df.iloc[i][pred_key] < thresh:
+#                continue
+#            if df.iloc[i][pred_key] >= thresh:
+#                return df.iloc[[i]]
 
     return pd.DataFrame()
 
@@ -1884,7 +1894,7 @@ def peak_intensity_intuitive_metrics(df, dict, model, energy_key, thresh_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Peak Intensity (Onset Peak) Time',
             'Observed SEP Peak Intensity (Onset Peak)',
@@ -2010,7 +2020,7 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity Max (Max Flux) Time',
@@ -2039,7 +2049,7 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
         sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity Max (Max Flux) Time',
@@ -2316,7 +2326,7 @@ def fluence_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP End Time',
@@ -2707,7 +2717,7 @@ def peak_intensity_time_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity (Onset Peak) Time',
@@ -2800,7 +2810,7 @@ def peak_intensity_max_time_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity Max (Max Flux) Time',

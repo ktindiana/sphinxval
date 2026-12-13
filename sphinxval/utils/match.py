@@ -1294,7 +1294,7 @@ def is_source_flare(sphinx, fcast, obs_values, observation_objs):
         for flare in fcast.flares:
             for ix in sphinx.overlapping_indices:
                 if observation_objs[ix].farside is not None:
-                    any_farside = any_farside or observation_objs[ix].farside #default True
+                    any_farside = any_farside or observation_objs[ix].farside #(None or True) = True, (None or False) = False; tend to True
                 for obs_flare in observation_objs[ix].flares: #Match any flares associated with observation?
                     n_obs_flares = n_obs_flares + 1
                     observed_flares.append(obs_flare)
@@ -1317,8 +1317,8 @@ def is_source_flare(sphinx, fcast, obs_values, observation_objs):
             sphinx.observed_sep_flare = matched_flare
         ###SECOND OPPORTUNITY FOR FLARE SEARCH USING LOOSER CRITERIA
         else:
-            #Find the forecasted flare that is closest in time to the flares in the
-            #observations and save that value for the observations. Not a match, but
+            #Find the observed flare that is closest in time to the flares in the
+            #forecast and save that value for the observed SEP flare. Not a match, but
             #closest flare in time.
             if len(observed_flares) != 0 and len(fcast.flares) != 0:
                 save_flares = [obs_flare for obs_flare in observed_flares if not pd.isnull(obs_flare.peak_time)]
@@ -1505,9 +1505,9 @@ def is_source_cme(sphinx, fcast, obs_values, observation_objs):
         if matched_cme is not None:
             sphinx.observed_sep_cme = matched_cme
         else:
-            #Find the forecasted flare that is closest in time to the flares in the
-            #observations and save that value for the observations. Not a match, but
-            #closest flare in time.
+            #Find the observed CME that is closest in time to the CME in the
+            #forecast and save that value for the observed SEP CME. Not a match, but
+            #closest CME in time.
             if len(observed_cmes) != 0 and len(fcast.cmes) != 0:
                 #Get observed CMEs
                 save_cmes = [obs_cme for obs_cme in observed_cmes if not pd.isnull(obs_cme.start_time)]
@@ -1563,6 +1563,46 @@ def is_source_cme(sphinx, fcast, obs_values, observation_objs):
  
     return cme_ix
 
+
+
+def set_last_observed_flare(sphinx, observation_objs, ix):
+    """ Store the last flare in the observation json into the SPHINX object. """
+    #If there is already a flare saved from a previous step, do not overwrite
+    if not pd.isnull(sphinx.observed_sep_flare.intensity):
+        return
+    
+    if len(observation_objs[ix].flares) > 0:
+        sphinx.all_observed_flares = observation_objs[ix].flares
+    
+    #Save the last flare in time as the flare associated with the observed SEP event
+    for flare in observation_objs[ix].flares:
+        if pd.isnull(sphinx.observed_sep_flare.intensity):
+            sphinx.observed_sep_flare = flare
+        else:
+            if flare.start_time > sphinx.observed_sep_flare.start_time:
+                sphinx.observed_sep_flare = flare
+            
+
+def set_last_observed_cme(sphinx, observation_objs, ix):
+    """ Store the last CME in the observation json into the SPHINX object. """
+    #If there is already a CME saved from a previous step, do not overwrite
+    if not pd.isnull(sphinx.observed_sep_cme.speed):
+        return
+    
+    if len(observation_objs[ix].cmes):
+        sphinx.all_observed_cmes = observation_objs[ix].cmes
+    
+    #Save the last flare in time as the flare associated with the observed SEP event
+    for cme in observation_objs[ix].cmes:
+        if pd.isnull(sphinx.observed_sep_cme.speed):
+            sphinx.observed_sep_cme = cme
+        else:
+            if not pd.isnull(cme.start_time) and not pd.isnull(sphinx.observed_sep_cme.start_time):
+                if cme.start_time > sphinx.observed_sep_cme.start_time:
+                    sphinx.observed_sep_cme = cme
+            elif not pd.isnull(cme.liftoff_time) and not pd.isnull(sphinx.observed_sep_cme.liftoff_time):
+                if cme.liftoff_time > sphinx.observed_sep_cme.liftoff_time:
+                    sphinx.observed_sep_cme = cme
 
 
 def eruption_in_range(td_eruption_thresh_cross):
@@ -1703,6 +1743,7 @@ def pred_win_sep_overlap(sphinx, fcast, obs_values, observation_objs,
     #Prescribed logic includes prediction windows that span the observed SEP start,
     #that are fully contained within the observed SEP event, and span the
     #observed SEP end.
+    #Comparisons that include pd.NaT return False.
     overlap_start = (obs['start_time'] >= pd.Timestamp(pred_win_st))\
         & (obs['start_time'] <= pd.Timestamp(pred_win_end))
     overlap_end = (obs['end_time'] >= pd.Timestamp(pred_win_st))\
@@ -2052,6 +2093,10 @@ def match_all_clear(sphinx, observation_obj, is_win_overlap,
         because it means that this particular observation doesn't match
         
     """
+    #Note that the default value for sphinx.observed_all_clear.all_clear_boolean is None
+    #The logic below may or may not explicitly change that value.
+    
+    #IF SET BY A PREVIOUS OBSERVATION IN THE PREDICTION WINDOW
     #If it was already found that a threshold was crossed in a matched
     #observation and the all clear status was set to False, don't overwrite
     #with another observation later in the prediction window
@@ -2062,14 +2107,14 @@ def match_all_clear(sphinx, observation_obj, is_win_overlap,
     #Check is prediction triggered by flare or CME known to be associated with
     #observed SEP event.
     #is_source controls the logic if it is not None
-    #Will be all None for every observation in prediction window or
-    #True for matched observation and False for all other observations
+    #Will be all None for every observation in prediction window (if no flare or CME trigger used as model input) or
+    #True for matched observation and False for all other observations (if flare or CME trigger used as model input)
     is_source = is_source_eruption(is_source_flare, is_source_cme)
 
     #Observation does not overlap with prediction window
     if not is_win_overlap: # this code is never touched! -- LS-code-comment -- should be now, KW
         all_clear_status = None
-        #Prediction is associated with an observed SEP event, but
+        #Prediction is associated with an observed SEP event as matched by CME/flare trigger, but
         #the prediction window didn't include the SEP event in it.
         if is_source:
             sphinx.all_clear_match_status = "Trigger associated with observed SEP but SEP not in prediction window"
@@ -2078,7 +2123,8 @@ def match_all_clear(sphinx, observation_obj, is_win_overlap,
             #forecast flare/CME trigger, but was not caused by the same flare/CME.
             #There would be an earlier observation in the prediction window that gives
             #the right match status. Don't want to overwrite.
-            #So, if match status not already set by comparison with a previous observation.
+            #Wouldn't expect to get into this logic chain, but if get here, set a match status
+            #if the match status not already set by comparison with a previous observation.
             if sphinx.all_clear_match_status == "":
                 sphinx.all_clear_match_status = "Observation not in prediction window"
         return all_clear_status
@@ -2516,7 +2562,7 @@ def match_sep_end_time(sphinx, observation_obj, thresh, is_win_overlap,
             sphinx.end_time_match_status[thresh_key] = "SEP Event"
 
     #No trigger/eruption information, but the other triggers and inputs are before
-    #the SEP start
+    #the SEP end
     else:
         end_status = True
         sphinx.end_time_match_status[thresh_key] = "SEP Event"
@@ -3919,6 +3965,12 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                             if sphinx.observed_threshold_crossing[thresh_key].crossing_time\
                             not in observed_sep_events[model][energy_key][thresh_key]:
                                 observed_sep_events[model][energy_key][thresh_key].append(sphinx.observed_threshold_crossing[thresh_key].crossing_time)
+            
+                            #If prediction not triggered by flare or CME, save observed flare and/or CME to sphinx object
+                            if sphinx.is_source_flare[i] == None and sphinx.is_source_cme[i] == None:
+                                set_last_observed_flare(sphinx, observation_objs, obs_idx)
+                                set_last_observed_cme(sphinx, observation_objs, obs_idx)
+
 
                         #SEP END TIME
                         end_status = match_sep_end_time(sphinx, observation_objs[obs_idx],

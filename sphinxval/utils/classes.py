@@ -1653,7 +1653,8 @@ class SPHINX:
         self.observed_sep_profiles = [] #Always fill for overlapping observations
         
         self.thresholds = [] #all of the thresholds in the observations
-        self.threshold_crossed_in_pred_win = {} #filenames of the
+        self.threshold_crossed_in_pred_win = {} #booleans indicating whether an observed threshold was crossed
+        #filenames threshold_crossed_in_pred_winof the
             #observations that satisfy the criteria (self.source)
         self.all_threshold_crossing_times = {} #threshold crossing times
             #that occur in the prediction window, regardless of whether
@@ -1669,8 +1670,8 @@ class SPHINX:
         self.unmatched = False
 
         #Criteria related to observed peak intensity fields
-        #Dictionaries organized by threshold and number of overlapping
-        #observations {'threshold1': [obs1, obs2], 'threshold2':[obs1, obs2]}
+        #Thresholds not considered as peak intensity values can always exist,
+        #regardless of applied thresholds.
         self.peak_intensity_time_in_prediction_window = []
         self.triggers_before_peak_intensity = []
         self.time_difference_triggers_peak_intensity = [] #hours
@@ -1699,7 +1700,16 @@ class SPHINX:
 
         self.prediction_window_sep_overlap = {}
         self.observed_ongoing_events = {} #multiple thresholds
- 
+
+        # MATCHING CRITERIA INITIALIZATION
+        #self.overlapping_observations = []
+        self.is_win_overlap = []
+        self.is_source_flare = []
+        self.is_source_cme = []
+        self.is_eruption_in_range = {}
+        self.trigger_input_start = {}
+        self.trigger_input_end = {}
+
         #OBSERVED VALUES THAT HAVE BEEN MATCHED TO PREDICTIONS
         #All matched observed values are saved regardless of whether a
         #prediction was made for that value or not.
@@ -1752,15 +1762,6 @@ class SPHINX:
         #Probability matching status the same as self.sep_match_status
         self.observed_probability_source = {}
         self.observed_probability = {} #Probability object
-        
-        # MATCHING CRITERIA INITIALIZATION
-        self.overlapping_observations = []
-        self.is_win_overlap = []
-        self.is_source_flare = []
-        self.is_source_cme = []
-        self.is_eruption_in_range = {}
-        self.trigger_input_start = {}
-        self.trigger_input_end = {}
 
         return
 
@@ -2404,7 +2405,7 @@ class SPHINX:
             None, sphinx object updated
             
         """
-        self.unmatch = True
+        self.unmatched = True
         
         thresh_key = objh.threshold_to_key(threshold)
         
