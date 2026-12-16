@@ -145,8 +145,8 @@ def calc_ratio(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
     
     if (y_true < 0).any():
         logger.error("Logarithmic Error cannot be used when "
@@ -190,8 +190,8 @@ def calc_E(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     return y_pred - y_true
 
@@ -227,8 +227,8 @@ def calc_AE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     return np.abs(y_pred - y_true)
 
@@ -264,8 +264,8 @@ def calc_LE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true < 0).any() or (y_pred < 0).any():
         logger.error("Logarithmic Error cannot be used when "
@@ -307,8 +307,8 @@ def calc_ALE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true < 0).any() or (y_pred < 0).any():
         logger.error("Absolute Logarithmic Error cannot be used when "
@@ -350,8 +350,8 @@ def calc_SE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     return (y_pred - y_true)**2
 
@@ -387,8 +387,8 @@ def calc_SLE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true < 0).any() or (y_pred < 0).any():
         logger.error("Squared Logarithmic Error cannot be used when "
@@ -432,8 +432,8 @@ def calc_RMSE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
     
     error = (y_pred - y_true)**2
     rmse = math.sqrt(sum(error)/len(error))
@@ -474,8 +474,8 @@ def calc_RMSLE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true < 0).any() or (y_pred < 0).any():
         logger.error("Squared Logarithmic Error cannot be used when "
@@ -521,8 +521,8 @@ def calc_PE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true == 0).any():
         logger.error("Percent Error cannot be used when "
@@ -564,8 +564,8 @@ def calc_APE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true == 0).any():
         logger.error("Absolute Percent Error cannot be used when "
@@ -603,8 +603,8 @@ def calc_APE(y_true, y_pred):
 #
 #    check_consistent_length(y_true, y_pred)
 #
-#    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-#    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+#    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+#    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 #
 #    if (y_true < 0).any() or (y_pred < 0).any():
 #        raise ValueError("Percent Logarithmic Error cannot be used when "
@@ -644,8 +644,8 @@ def calc_APE(y_true, y_pred):
 #
 #    check_consistent_length(y_true, y_pred)
 #
-#    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-#    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+#    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+#    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 #
 #    if (y_true < 0).any() or (y_pred < 0).any():
 #        raise ValueError("Absolute Percent Logarithmic Error cannot be used when "
@@ -689,8 +689,8 @@ def calc_SPE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true + y_pred == 0).any():
         logger.error("Symmetric Percent Error cannot be used when "
@@ -732,8 +732,8 @@ def calc_SAPE(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (np.abs(y_true) + np.abs(y_pred) == 0).any():
         logger.error("Symmetric Absolute Percent Error cannot be used when "
@@ -772,8 +772,8 @@ def calc_SAPE(y_true, y_pred):
 #
 #    check_consistent_length(y_true, y_pred)
 #
-#    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-#    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+#    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+#    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 #
 #    if (y_true < 0).any() or (y_pred < 0).any():
 #        raise ValueError("Symmetric Percent Logarithmic Error cannot be used when "
@@ -813,8 +813,8 @@ def calc_SAPE(y_true, y_pred):
 #
 #    check_consistent_length(y_true, y_pred)
 #
-#    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-#    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+#    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+#    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 #
 #    if (y_true < 0).any() or (y_pred < 0).any():
 #        raise ValueError("Symmetric Absolute Percent Logarithmic Error cannot be used when "
@@ -858,8 +858,8 @@ def calc_pearson(y_true, y_pred, type=""):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
     
     r_log = np.nan
     r_lin = np.nan
@@ -930,8 +930,8 @@ def calc_brier(y_true, y_pred):
             y_true.pop(i)
             y_pred.pop(i)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     score = brier_score_loss(y_true, y_pred)
 
@@ -968,8 +968,8 @@ def calc_MAR(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true < 0).any() or (y_pred < 0).any():
         logger.error("Mean Accuracy Ratio cannot be used when "
@@ -1014,8 +1014,8 @@ def calc_MdSA(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (y_true < 0).any() or (y_pred < 0).any():
         logger.error("Median symmetric accuracy cannot be used when "
@@ -1066,8 +1066,8 @@ def calc_spearman(y_true, y_pred):
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     s_lin = np.nan
 
@@ -1359,8 +1359,8 @@ def calc_contingency(y_true, y_pred, thresh):
     
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     #Convert to boolean values to match All Clear state
     #True = All Clear (no event), False = Not Clear (event)
