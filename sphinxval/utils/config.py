@@ -306,7 +306,7 @@ git_untracked_files = git_repo.untracked_files
 
 
 # DUM Model configs
-dum_toggle =  True
-triggered_dums = True
-proton_dums = True
+dum_toggle =  False
+triggered_dums = False
+proton_dums = False
 

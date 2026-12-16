@@ -1029,7 +1029,8 @@ def identify_not_clear_forecast(df, validation_type):
 
 
 #SIMPLIFY EXPECTING ORGANIZED IN TIME ORDER
-def identify_flux_forecast(df, thresh_key, pred_key, validation_type):
+def identify_flux_forecast(df, thresh_key, pred_key, validation_type,
+    require_hit=False):
     """ Identify the row of the appropriate flux forecast
         of False for a given SEP event.
 
@@ -1040,6 +1041,7 @@ def identify_flux_forecast(df, thresh_key, pred_key, validation_type):
 
             :df: (pandas dataframe) forecasts for a single SEP event for a single
                 model, energy channel, and threshold
+            :require_hit: (bool) set to True if want first and last forecast that are Hits
 
         OUTPUT:
 
@@ -1053,24 +1055,34 @@ def identify_flux_forecast(df, thresh_key, pred_key, validation_type):
     if validation_type == "Mean" or validation_type == "Max":
         return pd.DataFrame()
 
+    #Sort according to forecast issue time
+    df = df.sort_values(by='Forecast Issue Time')
+
     if validation_type == "First":
-        for i in range(len(df)):
-            if pd.isnull(df.iloc[i][pred_key]):
-                continue
-            if df.iloc[i][pred_key] < thresh:
-                continue
-            if df.iloc[i][pred_key] >= thresh:
-                return df.iloc[[i]]
+        if require_hit:
+            for i in range(len(df)):
+                if pd.isnull(df.iloc[i][pred_key]):
+                    continue
+                if df.iloc[i][pred_key] < thresh:
+                    continue
+                if df.iloc[i][pred_key] >= thresh:
+                    return df.iloc[[i]]
+        else:
+            return df.iloc[[0]]
+
 
     if validation_type == "Last":
-        #Search in reverse order checking of forecast
-        for i in range(len(df)-1,-1,-1):
-            if pd.isnull(df.iloc[i][pred_key]):
-                continue
-            if df.iloc[i][pred_key] < thresh:
-                continue
-            if df.iloc[i][pred_key] >= thresh:
-                return df.iloc[[i]]
+        if require_hit:
+            #Search in reverse order checking of forecast
+            for i in range(len(df)-1,-1,-1):
+                if pd.isnull(df.iloc[i][pred_key]):
+                    continue
+                if df.iloc[i][pred_key] < thresh:
+                    continue
+                if df.iloc[i][pred_key] >= thresh:
+                    return df.iloc[[i]]
+        else:
+            return df.iloc[[len(df)-1]]
 
     return pd.DataFrame()
 
@@ -1316,7 +1328,8 @@ def extract_probability_forecast_type(df, validation_type):
 
 
 
-def extract_flux_forecast_type(df, thresh_key, pred_key, time_key, validation_type):
+def extract_flux_forecast_type(df, thresh_key, pred_key, time_key, validation_type,
+    require_hit=False):
     """ Extract the correct flux forecasts depending on the desired
         validation_type.
 
@@ -1362,7 +1375,7 @@ def extract_flux_forecast_type(df, thresh_key, pred_key, time_key, validation_ty
         sep_sub = df.loc[df[time_key] == sep]
 
         if validation_type == "First" or validation_type == "Last":
-            row = identify_flux_forecast(sep_sub, thresh_key, pred_key, validation_type)
+            row = identify_flux_forecast(sep_sub, thresh_key, pred_key, validation_type, require_hit=require_hit)
 
         if validation_type == "Max":
             row = identify_max_forecast(sep_sub, pred_key)
@@ -1454,6 +1467,11 @@ def all_clear_intuitive_metrics(df, dict, model, energy_key, thresh_key,
         The "First" forecasts mode will be used within the subroutine to
         determine whether a model "caught" or completely missed an SEP
         event.
+        
+        Possible values for Observed SEP All Clear:
+            False - SEP event
+            True - No SEP event
+            None - Do not evaluate
 
     """
     val_type = ["", "All"]
@@ -1472,8 +1490,9 @@ def all_clear_intuitive_metrics(df, dict, model, energy_key, thresh_key,
             'Observed SEP Threshold Crossing Time',
             'Observed SEP All Clear', 'Predicted SEP All Clear',
             'All Clear Match Status']]
-    sub = sub.loc[(sub['All Clear Match Status'] != 'Ongoing SEP Event')]
-    sub = sub.dropna(subset='All Clear Match Status')
+
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP All Clear', 'Observed SEP All Clear'])
 
     if sub.empty:
         return
@@ -1560,11 +1579,9 @@ def probability_intuitive_metrics(df, dict, model, energy_key, thresh_key,
             'Observed SEP Probability',
             'Predicted SEP All Clear',
             'Predicted SEP Probability', 'Probability Match Status']]
-    sub = sub.loc[(sub['Probability Match Status'] != 'Ongoing SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP Probability')
 
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP Probability')
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP Probability', 'Observed SEP Probability'])
 
     if sub.empty:
         return
@@ -1884,7 +1901,7 @@ def peak_intensity_intuitive_metrics(df, dict, model, energy_key, thresh_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Peak Intensity (Onset Peak) Time',
             'Observed SEP Peak Intensity (Onset Peak)',
@@ -1892,7 +1909,8 @@ def peak_intensity_intuitive_metrics(df, dict, model, energy_key, thresh_key,
             'Predicted SEP Peak Intensity (Onset Peak)',
             'Predicted SEP Peak Intensity (Onset Peak) Units',
             'Peak Intensity Match Status']]
-    sub = sub.loc[(sub['Peak Intensity Match Status'] == 'SEP Event')]
+
+    #Observed will be null if forecast should not be evaluated
     sub = sub.dropna(subset=['Predicted SEP Peak Intensity (Onset Peak)', 'Observed SEP Peak Intensity (Onset Peak)'])
 
     #Drop zero and negative values in predicted or observed peak intensity
@@ -2001,7 +2019,6 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
         return
 
     peak_key = 'Predicted SEP Peak Intensity Max (Max Flux)'
-    time_key = 'Observed SEP Peak Intensity Max (Max Flux) Time'
 
     #Select rows to calculate metrics
     sub = df.loc[(df['Model'] == model) & (df['Energy Channel Key'] ==
@@ -2010,7 +2027,7 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity Max (Max Flux) Time',
@@ -2019,15 +2036,9 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
             'Predicted SEP Peak Intensity Max (Max Flux)',
             'Predicted SEP Peak Intensity Max (Max Flux) Units',
             'Peak Intensity Max Match Status']]
-    sub = sub.loc[(sub['Peak Intensity Max Match Status'] == 'SEP Event')]
+
+    #Observed will be null if forecast should not be evaluated
     sub = sub.dropna(subset=['Predicted SEP Peak Intensity Max (Max Flux)', 'Observed SEP Peak Intensity Max (Max Flux)'])
-
-    #Drop zero and negative values in predicted or observed peak intensity
-    if not sub.empty:
-        sub = sub.loc[(sub['Predicted SEP Peak Intensity Max (Max Flux)'] > 0) & (sub['Observed SEP Peak Intensity Max (Max Flux)'] > 0)]
-
-    if not sub.empty:
-        sub, doType = extract_flux_forecast_type(sub, thresh_key, peak_key, time_key, validation_type)
 
 
     #Models may fill only the Peak Intensity field. It can be ambiguous whether
@@ -2039,7 +2050,7 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
         sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity Max (Max Flux) Time',
@@ -2048,26 +2059,27 @@ def peak_intensity_max_intuitive_metrics(df, dict, model, energy_key,
             'Predicted SEP Peak Intensity (Onset Peak)',
             'Predicted SEP Peak Intensity (Onset Peak) Units',
             'Peak Intensity Match Status']]
-        sub = sub.loc[(sub['Peak Intensity Match Status'] == 'SEP Event')]
-        sub = sub.dropna(subset=['Predicted SEP Peak Intensity (Onset Peak)', 'Observed SEP Peak Intensity Max (Max Flux)'])
 
-        #Drop zero and negative flux values in predicted or observed peak intensity
-        if not sub.empty:
-            sub = sub.loc[(sub['Predicted SEP Peak Intensity (Onset Peak)'] > 0) & (sub['Observed SEP Peak Intensity Max (Max Flux)'] > 0)]
+        #Observed will be null if forecast should not be evaluated
+        sub = sub.dropna(subset=['Predicted SEP Peak Intensity (Onset Peak)', 'Observed SEP Peak Intensity Max (Max Flux)'])
 
         if sub.empty:
             return
 
         peak_key = 'Predicted SEP Peak Intensity (Onset Peak)'
-        sub, doType = extract_flux_forecast_type(sub, thresh_key, peak_key, time_key, validation_type)
-        if sub.empty:
-            return
-
         logger.debug("Model " + model + " did not explicitly "
                 "include a peak_intensity_max field. Comparing "
                 "peak_intensity to observed max flux.")
 
-    if not doType:
+
+
+    #Drop zero and negative values in predicted or observed peak intensity
+    sub = sub.loc[(sub[peak_key] > 0) & (sub['Observed SEP Peak Intensity Max (Max Flux)'] > 0)]
+
+    if not sub.empty:
+        sub, doType = extract_flux_forecast_type(sub, thresh_key, peak_key, 'Observed SEP Peak Intensity Max (Max Flux) Time', validation_type)
+
+    if sub.empty or not doType:
         return
 
     mismatch = bool(sub.iloc[0]['Mismatch Allowed'])
@@ -2316,7 +2328,7 @@ def fluence_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP End Time',
@@ -2325,7 +2337,8 @@ def fluence_intuitive_metrics(df, dict, model, energy_key,
             'Predicted SEP Fluence',
             'Predicted SEP Fluence Units',
             'Fluence Match Status']]
-    sub = sub.loc[(sub['Fluence Match Status'] == 'SEP Event')]
+
+    #Observed will be null if forecast should not be evaluated
     sub = sub.dropna(subset=['Predicted SEP Fluence','Observed SEP Fluence'])
 
     #Drop zero and negative values in predicted or observed peak intensity
@@ -2441,11 +2454,9 @@ def threshold_crossing_intuitive_metrics(df, dict, model, energy_key,
             'Observed SEP Threshold Crossing Time',
             'Predicted SEP Threshold Crossing Time',
             'Threshold Crossing Time Match Status']]
-    sub = sub.loc[(sub['Threshold Crossing Time Match Status'] == 'SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP Threshold Crossing Time')
 
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP Threshold Crossing Time')
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP Threshold Crossing Time', 'Observed SEP Threshold Crossing Time'])
 
     if sub.empty:
         return
@@ -2509,11 +2520,9 @@ def start_time_intuitive_metrics(df, dict, model, energy_key, thresh_key,
             'Observed SEP Start Time',
             'Predicted SEP Start Time',
             'Start Time Match Status']]
-    sub = sub.loc[(sub['Start Time Match Status'] == 'SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP Start Time')
 
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP Start Time')
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP Start Time', 'Observed SEP Start Time'])
 
     if sub.empty:
         return
@@ -2576,11 +2585,9 @@ def end_time_intuitive_metrics(df, dict, model, energy_key,
             'Observed SEP End Time',
             'Predicted SEP End Time',
             'End Time Match Status']]
-    sub = sub.loc[(sub['End Time Match Status'] == 'SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP End Time')
 
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP End Time')
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP End Time', 'Observed SEP End Time'])
 
     if sub.empty:
         return
@@ -2645,11 +2652,9 @@ def duration_intuitive_metrics(df, dict, model, energy_key, thresh_key,
             'Predicted SEP Duration',
             'Duration Match Status',
             'Predicted SEP End Time']]
-    sub = sub.loc[(sub['Duration Match Status'] == 'SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP Duration')
 
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP Duration')
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP Duration', 'Observed SEP Duration'])
 
     if sub.empty:
         return
@@ -2707,18 +2712,16 @@ def peak_intensity_time_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity (Onset Peak) Time',
             'Predicted SEP Peak Intensity (Onset Peak) Time',
             'Peak Intensity Match Status',
             'Predicted SEP Peak Intensity (Onset Peak)']]
-    sub = sub.loc[(sub['Peak Intensity Match Status'] == 'SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP Peak Intensity (Onset Peak) Time')
 
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP Peak Intensity (Onset Peak) Time')
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP Peak Intensity (Onset Peak) Time', 'Observed SEP Peak Intensity (Onset Peak) Time'])
 
     if sub.empty:
         return
@@ -2793,6 +2796,10 @@ def peak_intensity_max_time_intuitive_metrics(df, dict, model, energy_key,
     if validation_type not in val_type:
         return
 
+
+    peak_key = 'Predicted SEP Peak Intensity Max (Max Flux)'
+    time_key = 'Predicted SEP Peak Intensity Max (Max Flux) Time'
+
     #Select rows to calculate metrics
     sub = df.loc[(df['Model'] == model) & (df['Energy Channel Key'] ==
         energy_key) & (df['Threshold Key'] == thresh_key)]
@@ -2800,27 +2807,46 @@ def peak_intensity_max_time_intuitive_metrics(df, dict, model, energy_key,
     sub = sub[['Model','Energy Channel Key', 'Threshold Key',
             'Mismatch Allowed',
             'Prediction Energy Channel Key', 'Prediction Threshold Key',
-            'Forecast Source',
+            'Forecast Issue Time', 'Forecast Source',
             'Prediction Window Start', 'Prediction Window End',
             'Observed SEP Threshold Crossing Time',
             'Observed SEP Peak Intensity Max (Max Flux) Time',
             'Predicted SEP Peak Intensity Max (Max Flux) Time',
             'Peak Intensity Max Match Status',
             'Predicted SEP Peak Intensity Max (Max Flux)']]
-    sub = sub.loc[(sub['Peak Intensity Max Match Status'] == 'SEP Event')]
-    sub = sub.dropna(subset='Predicted SEP Peak Intensity Max (Max Flux) Time')
-
-    if not sub.empty:
-        sub = sub.dropna(subset='Observed SEP Peak Intensity Max (Max Flux) Time')
+ 
+    #Observed will be null if forecast should not be evaluated
+    sub = sub.dropna(subset=['Predicted SEP Peak Intensity Max (Max Flux) Time', 'Observed SEP Peak Intensity Max (Max Flux) Time'])
 
     if sub.empty:
-        return
+        sub = df.loc[(df['Model'] == model) & (df['Energy Channel Key'] ==
+            energy_key) & (df['Threshold Key'] == thresh_key)]
+        sub = sub[['Model','Energy Channel Key', 'Threshold Key',
+            'Mismatch Allowed',
+            'Prediction Energy Channel Key', 'Prediction Threshold Key',
+            'Forecast Issue Time', 'Forecast Source',
+            'Prediction Window Start', 'Prediction Window End',
+            'Observed SEP Threshold Crossing Time',
+            'Observed SEP Peak Intensity Max (Max Flux) Time',
+            'Observed SEP Peak Intensity Max (Max Flux) Units',
+            'Predicted SEP Peak Intensity (Onset Peak)',
+            'Predicted SEP Peak Intensity (Onset Peak) Units',
+            'Peak Intensity Match Status']]
+
+        #Observed will be null if forecast should not be evaluated
+        sub = sub.dropna(subset=['Predicted SEP Peak Intensity (Onset Peak) Time', 'Observed SEP Peak Intensity Max (Max Flux) Time'])
+        
+        if sub.empty:
+            return
+        
+        peak_key = 'Predicted SEP Peak Intensity (Onset Peak)'
+        time_key = 'Predicted SEP Peak Intensity (Onset Peak) Time'
 
 
     if validation_type != "Max":
-        sub, doType = extract_time_forecast_type(sub, 'Predicted SEP Peak Intensity Max (Max Flux) Time', validation_type)
+        sub, doType = extract_time_forecast_type(sub, time_key, validation_type)
     if validation_type == "Max":
-        sub, doType = extract_flux_forecast_type(sub, thresh_key, 'Predicted SEP Peak Intensity Max (Max Flux)', 'Observed SEP Peak Intensity Max (Max Flux) Time', validation_type)
+        sub, doType = extract_flux_forecast_type(sub, thresh_key, peak_key, 'Observed SEP Peak Intensity Max (Max Flux) Time', validation_type)
 
     if sub.empty or not doType:
         return
@@ -2839,8 +2865,8 @@ def peak_intensity_max_time_intuitive_metrics(df, dict, model, energy_key,
     write_df(sub, fnm)
 
     obs = sub['Observed SEP Peak Intensity Max (Max Flux) Time'].to_list()
-    pred = sub['Predicted SEP Peak Intensity Max (Max Flux) Time'].to_list()
-    td = (sub['Predicted SEP Peak Intensity Max (Max Flux) Time'] - sub['Observed SEP Peak Intensity Max (Max Flux) Time'])
+    pred = sub[time_key].to_list()
+    td = (sub[time_key] - sub['Observed SEP Peak Intensity Max (Max Flux) Time'])
 
 
     td = td.dt.total_seconds()/(60*60) #convert to hours
@@ -2885,7 +2911,7 @@ def time_profile_intuitive_metrics(df, dict, model, energy_key,
             'Observed Time Profile',
             'Predicted Time Profile',
             'Time Profile Match Status']]
-    sub = sub.loc[(sub['Time Profile Match Status'] == 'SEP Event')]
+    sub = sub.loc[(sub['Time Profile Match Status'] == 'SEP Event') | (sub['Time Profile Match Status'] == 'No SEP Event (SubEvent)')]
     sub = sub.dropna(subset=['Predicted Time Profile', 'Observed Time Profile'])
 
     if sub.empty:
