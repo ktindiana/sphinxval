@@ -88,8 +88,8 @@ def plot_marginals(y_true, y_pred, scale="linear", x_label="Observations", \
 
     check_consistent_length(y_true, y_pred)
 
-    y_true = check_array(y_true, force_all_finite=True, ensure_2d=False)
-    y_pred = check_array(y_pred, force_all_finite=True, ensure_2d=False)
+    y_true = check_array(y_true, ensure_all_finite=True, ensure_2d=False)
+    y_pred = check_array(y_pred, ensure_all_finite=True, ensure_2d=False)
 
     if (scale == "log") and ((y_true < 0).any() or (y_pred < 0).any()):
         logger.error("Values cannot be negative on a logarithmic scale")
