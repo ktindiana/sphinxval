@@ -1685,7 +1685,7 @@ class SPHINX:
         self.time_difference_inputs_peak_intensity_max = [] #hours
 
         #Criteria related to observed threshold crossing times
-        self.eruptions_before_threshold_crossing = {}
+        self.eruptions_before_threshold_crossing = {} #Not really needed
         self.time_difference_eruptions_threshold_crossing = {}
         self.triggers_before_threshold_crossing = {}
         self.time_difference_triggers_threshold_crossing = {} #hours
@@ -1707,8 +1707,6 @@ class SPHINX:
         self.is_source_flare = []
         self.is_source_cme = []
         self.is_eruption_in_range = {}
-        self.trigger_input_start = {}
-        self.trigger_input_end = {}
 
         #OBSERVED VALUES THAT HAVE BEEN MATCHED TO PREDICTIONS
         #All matched observed values are saved regardless of whether a
@@ -1749,19 +1747,22 @@ class SPHINX:
         self.observed_threshold_crossing = {} #Threshold Crossing objects
         self.observed_event_length = {} #Event Length objects
         self.observed_start_time = {} #datetime
-        self.observed_duration = {} #Derived quantity
-        self.observed_fluence = {} #Fluence objects
-        self.observed_fluence_spectrum = {} #Fluence spectrum objects
-
-        self.end_time_match_status = {}
-        self.observed_end_time = {} #datetime
-
-        self.time_profile_match_status = {}
-        self.observed_time_profile = {} #string, filename
 
         #Probability matching status the same as self.sep_match_status
         self.observed_probability_source = {}
         self.observed_probability = {} #Probability object
+
+        #End time matching
+        self.observed_match_sep_end_source = {}
+        self.end_time_match_status = {}
+        self.observed_end_time = {} #datetime
+        self.observed_duration = {} #Derived quantity
+        self.observed_fluence = {} #Fluence objects
+        self.observed_fluence_spectrum = {} #Fluence spectrum objects
+
+        self.time_profile_match_status = {}
+        self.observed_time_profile = {} #string, filename
+
 
         return
 
@@ -1799,19 +1800,20 @@ class SPHINX:
         self.observed_threshold_crossing.update({key:Threshold_Crossing(pd.NaT, np.nan, np.nan, None)})
         self.observed_event_length.update({key: Event_Length(pd.NaT, pd.NaT, np.nan, None)})
         self.observed_start_time.update({key:pd.NaT})
-        self.observed_fluence_spectrum.update({key:Fluence_Spectrum(pd.NaT, pd.NaT, np.nan, np.nan, None, None, None)})
 
+        self.observed_probability_source.update({key: None})
+        self.observed_probability.update({key:Probability(np.nan, np.nan, np.nan, None)})
+
+        self.observed_match_sep_end_source.update({key:None})
         self.end_time_match_status.update({key:""})
         self.observed_end_time.update({key:pd.NaT})
         self.observed_duration.update({key: np.nan})
         self.observed_fluence.update({key:Fluence("id",np.nan, None, np.nan, None, np.nan, np.nan)})
- 
- 
+        self.observed_fluence_spectrum.update({key:Fluence_Spectrum(pd.NaT, pd.NaT, np.nan, np.nan, None, None, None)})
+
         self.time_profile_match_status.update({key:""})
         self.observed_time_profile.update({key:None})
         
-        self.observed_probability_source.update({key: None})
-        self.observed_probability.update({key:Probability(np.nan, np.nan, np.nan, None)})
         
         return
 
