@@ -275,6 +275,8 @@ mismatch_energy_keys = sorted(set(_mm_rule["energy_key"] for _mm_rule in mismatc
 uncert_boolean = False
 uncert_n_resamples = 10000
 uncert_fraction = 0.75
+uncert_seed = None          #INTEGER SEED FOR ALL UNCERTAINTY RESAMPLING; None = SEED FROM THE CLOCK (THE SEED USED IS LOGGED)
+uncert_batch_mb = 128       #MEMORY (MB) FOR ONE BATCH OF BOOTSTRAP RESAMPLES; RESULTS DO NOT DEPEND ON IT
 
 ###Memory diagnostics (LOGGING ONLY: NO RESULT DEPENDS ON THEM; SEE memory_diagnostics.py)
 # LOG THE PROCESS'S MEMORY AT EACH STAGE, PASS AND (MODEL, CHANNEL, THRESHOLD) AS "MEMDIAG" LINES
