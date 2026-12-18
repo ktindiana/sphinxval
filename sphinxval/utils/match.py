@@ -10,6 +10,7 @@ import pandas as pd
 import numpy as np
 import datetime
 import logging
+import enum
 
 __author__ = "Katie Whitman"
 __maintainer__ = "Katie Whitman"
@@ -1803,18 +1804,6 @@ def is_source_eruption(is_source_flare, is_source_cme):
     return None
 
 
-OUTCOME_MATCH_STATUS = {
-    Outcome.NO_SEP_EVENT: "No SEP Event",
-    Outcome.NO_SEP_EVENT_SUBEVENT: "No SEP Event (SubEvent)",
-    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: "Trigger associated with observed SEP but SEP not in prediction window",
-    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: "Trigger not associated with observed SEP (No SEP Event)",
-    Outcome.ERUPTION_OUT_OF_RANGE: "Eruption Out of Range (No SEP Event)",
-    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON: "Trigger/Input after Observed Phenomenon",
-    Outcome.SEP_EVENT: "SEP Event",
-    Outcome.ONGOING_SEP_EVENT: "Ongoing SEP Event",
-    Outcome.CANNOT_EVALUATE: "Cannot Evaluate (Null Observed Time)"
-)
-
 class Outcome(enum.Enum):
     """ WHAT ONE OBSERVATION MEANS FOR ONE FORECAST (SEE classify).
         EACH NAME FOLLOWS THE MATCH STATUS IT USUALLY PRODUCES.
@@ -1839,6 +1828,18 @@ class Outcome(enum.Enum):
     # "Cannot Evaluate"
     CANNOT_EVALUATE = 9
 
+
+OUTCOME_MATCH_STATUS = {
+    Outcome.NO_SEP_EVENT: "No SEP Event",
+    Outcome.NO_SEP_EVENT_SUBEVENT: "No SEP Event (SubEvent)",
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: "Trigger associated with observed SEP but SEP not in prediction window",
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: "Trigger not associated with observed SEP (No SEP Event)",
+    Outcome.ERUPTION_OUT_OF_RANGE: "Eruption Out of Range (No SEP Event)",
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON: "Trigger/Input after Observed Phenomenon",
+    Outcome.SEP_EVENT: "SEP Event",
+    Outcome.ONGOING_SEP_EVENT: "Ongoing SEP Event",
+    Outcome.CANNOT_EVALUATE: "Cannot Evaluate (Null Observed Time)"
+}
 
 def any_sep_in_observation(observation_obj):
     if len(observation_obj.event_lengths) > 0:
@@ -2043,7 +2044,7 @@ PEAK_RESULTS = {
     Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: False,
     Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON:  False,
     Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: False,
-    Outcome.ERUPTION_OUT_OF_RANGE:                    False
+    Outcome.ERUPTION_OUT_OF_RANGE:                    False,
     Outcome.SEP_EVENT:                                True,
     Outcome.CANNOT_EVALUATE:                          False,
     #Outcome.ONGOING_SEP_EVENT - can't get this result

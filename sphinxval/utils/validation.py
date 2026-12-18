@@ -2830,6 +2830,7 @@ def peak_intensity_max_time_intuitive_metrics(df, dict, model, energy_key,
             'Observed SEP Peak Intensity Max (Max Flux) Time',
             'Observed SEP Peak Intensity Max (Max Flux) Units',
             'Predicted SEP Peak Intensity (Onset Peak)',
+            'Predicted SEP Peak Intensity (Onset Peak) Time',
             'Predicted SEP Peak Intensity (Onset Peak) Units',
             'Peak Intensity Match Status']]
 
@@ -2844,7 +2845,7 @@ def peak_intensity_max_time_intuitive_metrics(df, dict, model, energy_key,
 
 
     if validation_type != "Max":
-        sub, doType = extract_time_forecast_type(sub, time_key, validation_type)
+        sub, doType = extract_time_forecast_type(sub, 'Observed SEP Peak Intensity Max (Max Flux) Time', validation_type)
     if validation_type == "Max":
         sub, doType = extract_flux_forecast_type(sub, thresh_key, peak_key, 'Observed SEP Peak Intensity Max (Max Flux) Time', validation_type)
 
