@@ -1700,6 +1700,7 @@ class SPHINX:
 
         self.prediction_window_sep_overlap = {}
         self.observed_ongoing_events = {} #multiple thresholds
+        self.is_subevent = {} #multiple thresholds
 
         # MATCHING CRITERIA INITIALIZATION
         #self.overlapping_observations = []
@@ -1784,6 +1785,7 @@ class SPHINX:
         self.time_difference_triggers_threshold_crossing.update({key:[]})
         self.inputs_before_threshold_crossing.update({key:[]})
         self.time_difference_inputs_threshold_crossing.update({key:[]})
+        self.is_eruption_in_range.update({key:[]})
 
         #Criteria related to SEP end times
         self.triggers_before_sep_end.update({key:[]})
@@ -1793,7 +1795,8 @@ class SPHINX:
 
         self.prediction_window_sep_overlap.update({key:[]})
         self.observed_ongoing_events.update({key:[]})
-        
+        self.is_subevent.update({key:[]})
+
         #Observed values
         self.observed_match_sep_source.update({key:None})
         self.sep_match_status.update({key:""})
@@ -2043,6 +2046,21 @@ class SPHINX:
                 msg += (" Threshold: " + str(thresh) + "\n")
 
                 msg += ("  " + str(self.observed_ongoing_events[thresh_key]) + "\n")
+
+
+        msg += ("-------------------------------------------------------------" + "\n")
+        msg += ("Is this a SubEvent (SEP enhancement below threshold)?" + "\n")
+        msg += ("None = no SEP event present in the observation file." + "\n")
+        msg += ("-------------------------------------------------------------" + "\n")
+        if self.is_subevent == []:
+            msg += ("  No SEP events." + "\n")
+        else:
+            for thresh in self.thresholds:
+                thresh_key = objh.threshold_to_key(thresh)
+                msg += (" Threshold: " + str(thresh) + "\n")
+
+                msg += ("  " + str(self.is_subevent[thresh_key]) + "\n")
+
 
         msg += ("================= MATCHED OBSERVED VALUES ===================" + "\n")
 
@@ -2381,6 +2399,20 @@ class SPHINX:
 
                 msg += ("  " + str(self.observed_ongoing_events[thresh_key]) + "\n")
                 
+
+        msg += ("\n")
+        msg += ("Is this a SubEvent (SEP enhancement below threshold)?" + "\n")
+        msg += ("-------------------------------------------------------------" + "\n")
+        if self.is_subevent == []:
+            msg += ("  No SEP events." + "\n")
+        else:
+            for thresh in self.thresholds:
+                thresh_key = objh.threshold_to_key(thresh)
+                msg += (" Threshold: " + str(thresh) + "\n")
+
+                msg += ("  " + str(self.is_subevent[thresh_key]) + "\n")
+
+
         msg += ("================== END REPORT ===============================" + "\n")
 
         return msg

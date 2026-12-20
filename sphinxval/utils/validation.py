@@ -221,6 +221,7 @@ def initialize_sphinx_dict():
             "All Threshold Crossing Times": [],
             "Eruption before Threshold Crossed": [],
             "Time Difference between Eruption and Threshold Crossing": [],
+            "Is SubEvent": [],
             "Farside": [],
             "Is Source Flare": [],
             "All Observation Flare Peak Times": [],
@@ -683,6 +684,14 @@ def fill_sphinx_dict_row(sphinx, dict, energy_key, thresh_key, profname_dict):
         dict["Ongoing SEP Event"].append(str(sphinx.observed_ongoing_events[thresh_key]))
     except:
         dict["Ongoing SEP Event"].append(None)
+
+
+    try:
+        dict["Is SubEvent"].append(str(sphinx.is_subevent[thresh_key]))
+    except:
+        dict["Is SubEvent"].append(None)
+
+
 
     try:
         time_diff = sphinx.observed_threshold_crossing[thresh_key].crossing_time - sphinx.prediction.last_data_time_to_issue_time()
