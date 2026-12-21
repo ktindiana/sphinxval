@@ -2437,7 +2437,7 @@ def match_sep_start(thresh, sphinx, observation_obj,
         #logging
         logger.debug("Prediction window: " + str(sphinx.prediction.prediction_window_start)
             + " to " + str(sphinx.prediction.prediction_window_end))
-        logger.debug("Observed SEP event matched (sep start): {sep_status} {sphinx.sep_match_status[thresh_key]} {observation_obj.source}")
+        logger.debug(f"Observed SEP event matched (sep start): {sep_status} {sphinx.sep_match_status[thresh_key]} {observation_obj.source}")
 
 
     return sep_status
@@ -2560,7 +2560,7 @@ def match_sep_end(thresh, sphinx, observation_obj,
         #logging
         logger.debug("Prediction window: " + str(sphinx.prediction.prediction_window_start)
             + " to " + str(sphinx.prediction.prediction_window_end))
-        logger.debug("Observed SEP event matched (sep end): {end_status} {sphinx.end_time_match_status[thresh_key]} {observation_obj.source}")
+        logger.debug(f"Observed SEP event matched (sep end): {end_status} {sphinx.end_time_match_status[thresh_key]} {observation_obj.source}")
 
     return end_status
 
