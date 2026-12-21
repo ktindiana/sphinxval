@@ -1653,7 +1653,8 @@ class SPHINX:
         self.observed_sep_profiles = [] #Always fill for overlapping observations
         
         self.thresholds = [] #all of the thresholds in the observations
-        self.threshold_crossed_in_pred_win = {} #filenames of the
+        self.threshold_crossed_in_pred_win = {} #booleans indicating whether an observed threshold was crossed
+        #filenames threshold_crossed_in_pred_winof the
             #observations that satisfy the criteria (self.source)
         self.all_threshold_crossing_times = {} #threshold crossing times
             #that occur in the prediction window, regardless of whether
@@ -1669,8 +1670,8 @@ class SPHINX:
         self.unmatched = False
 
         #Criteria related to observed peak intensity fields
-        #Dictionaries organized by threshold and number of overlapping
-        #observations {'threshold1': [obs1, obs2], 'threshold2':[obs1, obs2]}
+        #Thresholds not considered as peak intensity values can always exist,
+        #regardless of applied thresholds.
         self.peak_intensity_time_in_prediction_window = []
         self.triggers_before_peak_intensity = []
         self.time_difference_triggers_peak_intensity = [] #hours
@@ -1684,7 +1685,7 @@ class SPHINX:
         self.time_difference_inputs_peak_intensity_max = [] #hours
 
         #Criteria related to observed threshold crossing times
-        self.eruptions_before_threshold_crossing = {}
+        self.eruptions_before_threshold_crossing = {} #Not really needed
         self.time_difference_eruptions_threshold_crossing = {}
         self.triggers_before_threshold_crossing = {}
         self.time_difference_triggers_threshold_crossing = {} #hours
@@ -1699,7 +1700,15 @@ class SPHINX:
 
         self.prediction_window_sep_overlap = {}
         self.observed_ongoing_events = {} #multiple thresholds
- 
+        self.is_subevent = {} #multiple thresholds
+
+        # MATCHING CRITERIA INITIALIZATION
+        #self.overlapping_observations = []
+        self.is_win_overlap = []
+        self.is_source_flare = []
+        self.is_source_cme = []
+        self.is_eruption_in_range = {}
+
         #OBSERVED VALUES THAT HAVE BEEN MATCHED TO PREDICTIONS
         #All matched observed values are saved regardless of whether a
         #prediction was made for that value or not.
@@ -1739,28 +1748,22 @@ class SPHINX:
         self.observed_threshold_crossing = {} #Threshold Crossing objects
         self.observed_event_length = {} #Event Length objects
         self.observed_start_time = {} #datetime
-        self.observed_duration = {} #Derived quantity
-        self.observed_fluence = {} #Fluence objects
-        self.observed_fluence_spectrum = {} #Fluence spectrum objects
-
-        self.end_time_match_status = {}
-        self.observed_end_time = {} #datetime
-
-        self.time_profile_match_status = {}
-        self.observed_time_profile = {} #string, filename
 
         #Probability matching status the same as self.sep_match_status
         self.observed_probability_source = {}
         self.observed_probability = {} #Probability object
-        
-        # MATCHING CRITERIA INITIALIZATION
-        self.overlapping_observations = []
-        self.is_win_overlap = []
-        self.is_source_flare = []
-        self.is_source_cme = []
-        self.is_eruption_in_range = {}
-        self.trigger_input_start = {}
-        self.trigger_input_end = {}
+
+        #End time matching
+        self.observed_match_sep_end_source = {}
+        self.end_time_match_status = {}
+        self.observed_end_time = {} #datetime
+        self.observed_duration = {} #Derived quantity
+        self.observed_fluence = {} #Fluence objects
+        self.observed_fluence_spectrum = {} #Fluence spectrum objects
+
+        self.time_profile_match_status = {}
+        self.observed_time_profile = {} #string, filename
+
 
         return
 
@@ -1782,6 +1785,7 @@ class SPHINX:
         self.time_difference_triggers_threshold_crossing.update({key:[]})
         self.inputs_before_threshold_crossing.update({key:[]})
         self.time_difference_inputs_threshold_crossing.update({key:[]})
+        self.is_eruption_in_range.update({key:[]})
 
         #Criteria related to SEP end times
         self.triggers_before_sep_end.update({key:[]})
@@ -1791,26 +1795,28 @@ class SPHINX:
 
         self.prediction_window_sep_overlap.update({key:[]})
         self.observed_ongoing_events.update({key:[]})
-        
+        self.is_subevent.update({key:[]})
+
         #Observed values
         self.observed_match_sep_source.update({key:None})
         self.sep_match_status.update({key:""})
         self.observed_threshold_crossing.update({key:Threshold_Crossing(pd.NaT, np.nan, np.nan, None)})
         self.observed_event_length.update({key: Event_Length(pd.NaT, pd.NaT, np.nan, None)})
         self.observed_start_time.update({key:pd.NaT})
-        self.observed_fluence_spectrum.update({key:Fluence_Spectrum(pd.NaT, pd.NaT, np.nan, np.nan, None, None, None)})
 
+        self.observed_probability_source.update({key: None})
+        self.observed_probability.update({key:Probability(np.nan, np.nan, np.nan, None)})
+
+        self.observed_match_sep_end_source.update({key:None})
         self.end_time_match_status.update({key:""})
         self.observed_end_time.update({key:pd.NaT})
         self.observed_duration.update({key: np.nan})
         self.observed_fluence.update({key:Fluence("id",np.nan, None, np.nan, None, np.nan, np.nan)})
- 
- 
+        self.observed_fluence_spectrum.update({key:Fluence_Spectrum(pd.NaT, pd.NaT, np.nan, np.nan, None, None, None)})
+
         self.time_profile_match_status.update({key:""})
         self.observed_time_profile.update({key:None})
         
-        self.observed_probability_source.update({key: None})
-        self.observed_probability.update({key:Probability(np.nan, np.nan, np.nan, None)})
         
         return
 
@@ -2040,6 +2046,21 @@ class SPHINX:
                 msg += (" Threshold: " + str(thresh) + "\n")
 
                 msg += ("  " + str(self.observed_ongoing_events[thresh_key]) + "\n")
+
+
+        msg += ("-------------------------------------------------------------" + "\n")
+        msg += ("Is this a SubEvent (SEP enhancement below threshold)?" + "\n")
+        msg += ("None = no SEP event present in the observation file." + "\n")
+        msg += ("-------------------------------------------------------------" + "\n")
+        if self.is_subevent == []:
+            msg += ("  No SEP events." + "\n")
+        else:
+            for thresh in self.thresholds:
+                thresh_key = objh.threshold_to_key(thresh)
+                msg += (" Threshold: " + str(thresh) + "\n")
+
+                msg += ("  " + str(self.is_subevent[thresh_key]) + "\n")
+
 
         msg += ("================= MATCHED OBSERVED VALUES ===================" + "\n")
 
@@ -2378,6 +2399,20 @@ class SPHINX:
 
                 msg += ("  " + str(self.observed_ongoing_events[thresh_key]) + "\n")
                 
+
+        msg += ("\n")
+        msg += ("Is this a SubEvent (SEP enhancement below threshold)?" + "\n")
+        msg += ("-------------------------------------------------------------" + "\n")
+        if self.is_subevent == []:
+            msg += ("  No SEP events." + "\n")
+        else:
+            for thresh in self.thresholds:
+                thresh_key = objh.threshold_to_key(thresh)
+                msg += (" Threshold: " + str(thresh) + "\n")
+
+                msg += ("  " + str(self.is_subevent[thresh_key]) + "\n")
+
+
         msg += ("================== END REPORT ===============================" + "\n")
 
         return msg
@@ -2404,7 +2439,7 @@ class SPHINX:
             None, sphinx object updated
             
         """
-        self.unmatch = True
+        self.unmatched = True
         
         thresh_key = objh.threshold_to_key(threshold)
         

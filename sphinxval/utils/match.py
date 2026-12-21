@@ -10,6 +10,7 @@ import pandas as pd
 import numpy as np
 import datetime
 import logging
+import enum
 
 __author__ = "Katie Whitman"
 __maintainer__ = "Katie Whitman"
@@ -70,6 +71,8 @@ def create_obs_match_array(objs):
         obs_win_end = []
         peak_time = []
         max_time = []
+        max_flux = []
+        subevent = [] #SEP event, but with max flux below threshold
         all_clear = []
         start_time = []
         end_time = []
@@ -91,6 +94,9 @@ def create_obs_match_array(objs):
             peak_time.append(obj.peak_intensity.time)
             max_time.append(obj.peak_intensity_max.time)
             
+            #Max flux
+            max_flux.append(obj.peak_intensity_max.intensity)
+            
             #all clear
             thresh = obj.all_clear.threshold
             units = obj.all_clear.threshold_units
@@ -100,11 +106,12 @@ def create_obs_match_array(objs):
             else:
                 all_clear.append(None)
                 
-            #Event Lengths
+            #Event Lengths and SubEvent check
             event_lengths = obj.event_lengths
             if not event_lengths:
                 start_time.append(pd.NaT)
                 end_time.append(pd.NaT)
+                subevent.append(None)
             else:
                 st = pd.NaT
                 et = pd.NaT
@@ -115,7 +122,14 @@ def create_obs_match_array(objs):
                         et = event.end_time
                 start_time.append(st)
                 end_time.append(et)
-                
+
+                #SEP is present for some threshold.
+                #Check if it is an event or subevent for this threshold.
+                if obj.peak_intensity_max.intensity >= check_thresh:
+                    subevent.append(False)
+                elif obj.peak_intensity_max.intensity < check_thresh:
+                    subevent.append(True)
+
             #Threshold Crossing Time
             threshold_crossings = obj.threshold_crossings
             if not threshold_crossings:
@@ -141,10 +155,12 @@ def create_obs_match_array(objs):
                    'observation_window_end': obs_win_end,
                    'peak_time': peak_time,
                    'max_time' : max_time,
+                   'max_flux': max_flux,
                    'all_clear': all_clear,
                    'start_time' : start_time,
                    'end_time': end_time,
                    'threshold_crossing_time': thresh_cross_time,
+                   'subevent': subevent,
                    'flare_peak_times': flare_peak_times,
                    'flare_start_times': flare_start_times,
                    'cme_start_times': cme_start_times,
@@ -1090,6 +1106,40 @@ def before_sep_end(sphinx, fcast, obs_values, observation_objs,
 
 
 
+def eruption_in_range(td_eruption_thresh_cross):
+    """ Determine if the eruption (CME/flare) is in the appropriate
+        range to be responsible for an observed SEP event.
+        
+        Require CME/flare to occur a few mins to 72 hours before an
+        observed SEP event to be considered associated with that event.
+    
+    Input:
+    
+        :td_eruption_thresh_cross: (timedelta) difference in time between
+            the eruption and threshold crossing for a single observation
+            
+    Output:
+    
+        :is_eruption_in_range: (bool) None if no threshold crossing,
+            True if in range, False if outside of range or if there was
+            a better eruption matched to the SEP event
+    
+    """
+    td = -72 #Allow SEP events to occur up to 72 hours after eruption
+    is_eruption_in_range = None
+    if not pd.isnull(td_eruption_thresh_cross):
+        if td_eruption_thresh_cross <= -0.15\
+            and td_eruption_thresh_cross > td:
+            is_eruption_in_range = True
+            
+        if td_eruption_thresh_cross > -0.15\
+            or td_eruption_thresh_cross <= td:
+            is_eruption_in_range = False
+
+    return is_eruption_in_range
+
+
+
 def eruption_before_threshold_crossing(sphinx, fcast, obs_values,
     observation_objs, energy_key, thresh):
     """ Calculate the boolean arrays to indicate if the eruption (flare/CME)
@@ -1127,6 +1177,7 @@ def eruption_before_threshold_crossing(sphinx, fcast, obs_values,
         for ix in sphinx.overlapping_indices:
             sphinx.eruptions_before_threshold_crossing[thresh_key].append(is_eruption_before_start[ix])
             sphinx.time_difference_eruptions_threshold_crossing[thresh_key].append(td_eruption_thresh_cross[ix])
+            sphinx.is_eruption_in_range[thresh_key].append(eruption_in_range(td_eruption_thresh_cross[ix]))
             #logging
             logger.debug("Eruption before SEP crossing time and time difference:  " +
                 str(sphinx.eruptions_before_threshold_crossing[thresh_key][-1]))
@@ -1294,7 +1345,7 @@ def is_source_flare(sphinx, fcast, obs_values, observation_objs):
         for flare in fcast.flares:
             for ix in sphinx.overlapping_indices:
                 if observation_objs[ix].farside is not None:
-                    any_farside = any_farside or observation_objs[ix].farside #default True
+                    any_farside = any_farside or observation_objs[ix].farside #(None or True) = True, (None or False) = False; tend to True
                 for obs_flare in observation_objs[ix].flares: #Match any flares associated with observation?
                     n_obs_flares = n_obs_flares + 1
                     observed_flares.append(obs_flare)
@@ -1317,8 +1368,8 @@ def is_source_flare(sphinx, fcast, obs_values, observation_objs):
             sphinx.observed_sep_flare = matched_flare
         ###SECOND OPPORTUNITY FOR FLARE SEARCH USING LOOSER CRITERIA
         else:
-            #Find the forecasted flare that is closest in time to the flares in the
-            #observations and save that value for the observations. Not a match, but
+            #Find the observed flare that is closest in time to the flares in the
+            #forecast and save that value for the observed SEP flare. Not a match, but
             #closest flare in time.
             if len(observed_flares) != 0 and len(fcast.flares) != 0:
                 save_flares = [obs_flare for obs_flare in observed_flares if not pd.isnull(obs_flare.peak_time)]
@@ -1505,9 +1556,9 @@ def is_source_cme(sphinx, fcast, obs_values, observation_objs):
         if matched_cme is not None:
             sphinx.observed_sep_cme = matched_cme
         else:
-            #Find the forecasted flare that is closest in time to the flares in the
-            #observations and save that value for the observations. Not a match, but
-            #closest flare in time.
+            #Find the observed CME that is closest in time to the CME in the
+            #forecast and save that value for the observed SEP CME. Not a match, but
+            #closest CME in time.
             if len(observed_cmes) != 0 and len(fcast.cmes) != 0:
                 #Get observed CMEs
                 save_cmes = [obs_cme for obs_cme in observed_cmes if not pd.isnull(obs_cme.start_time)]
@@ -1565,96 +1616,44 @@ def is_source_cme(sphinx, fcast, obs_values, observation_objs):
 
 
 
-def eruption_in_range(td_eruption_thresh_cross):
-    """ Determine if the eruption (CME/flare) is in the appropriate
-        range to be responsible for an observed SEP event.
-        
-        Require CME/flare to occur a few mins to 72 hours before an
-        observed SEP event to be considered associated with that event.
+def set_last_observed_flare(sphinx, observation_objs, ix):
+    """ Store the last flare in the observation json into the SPHINX object. """
+    #If there is already a flare saved from a previous step, do not overwrite
+    if not pd.isnull(sphinx.observed_sep_flare.intensity):
+        return
     
-    Input:
+    if len(observation_objs[ix].flares) > 0:
+        sphinx.all_observed_flares = observation_objs[ix].flares
     
-        :td_eruption_thresh_cross: (timedelta) difference in time between
-            the eruption and threshold crossing for a single observation
-            
-    Output:
-    
-        :is_eruption_in_range: (bool) None if no threshold crossing,
-            True if in range, False if outside of range or if there was
-            a better eruption matched to the SEP event
-    
-    """
-    td = -72 #Allow SEP events to occur up to 72 hours after eruption
-    is_eruption_in_range = None
-    if not pd.isnull(td_eruption_thresh_cross):
-        if td_eruption_thresh_cross <= -0.15\
-            and td_eruption_thresh_cross > td:
-            is_eruption_in_range = True
-            
-        if td_eruption_thresh_cross > -0.15\
-            or td_eruption_thresh_cross <= td:
-            is_eruption_in_range = False
-
-    return is_eruption_in_range
-
-
-
-def last_before_start(is_trigger_before_start, is_input_before_start):
-    """ Determines whether the last trigger and/or input is before
-        the start of an SEP event.
-        
-    Input:
-    
-        :is_trigger_before_start: (bool)
-        :is_input_before_start: (bool)
-        
-    Output:
-    
-        :trigger_input_start: (bool) None if no SEP event, True if both
-            before start, False is after start
-            
-    """
-
-    trigger_input_start = None
-    if is_trigger_before_start is not None:
-        trigger_input_start = is_trigger_before_start
-    if is_input_before_start is not None:
-        if trigger_input_start is None:
-            trigger_input_start = is_input_before_start
+    #Save the last flare in time as the flare associated with the observed SEP event
+    for flare in observation_objs[ix].flares:
+        if pd.isnull(sphinx.observed_sep_flare.intensity):
+            sphinx.observed_sep_flare = flare
         else:
-            trigger_input_start = trigger_input_start and \
-                is_trigger_before_start
-
-    return trigger_input_start
-
-
-
-def last_before_end(is_trigger_before_end, is_input_before_end):
-    """ Determines whether the last trigger and/or input is before
-        the end of an SEP event.
-        
-    Input:
-    
-        :is_trigger_before_end: (bool)
-        :is_input_before_end: (bool)
-        
-    Output:
-    
-        :trigger_input_end: (bool) None if no SEP event, True if both
-            before end, False is after end
+            if flare.start_time > sphinx.observed_sep_flare.start_time:
+                sphinx.observed_sep_flare = flare
             
-    """
-    trigger_input_end = None
-    if is_trigger_before_end is not None:
-        trigger_input_end = is_trigger_before_end
-    if is_input_before_end is not None:
-        if trigger_input_end is None:
-            trigger_input_end = is_input_before_end
-        else:
-            trigger_input_end = trigger_input_end and \
-                is_trigger_before_end
 
-    return trigger_input_end
+def set_last_observed_cme(sphinx, observation_objs, ix):
+    """ Store the last CME in the observation json into the SPHINX object. """
+    #If there is already a CME saved from a previous step, do not overwrite
+    if not pd.isnull(sphinx.observed_sep_cme.speed):
+        return
+    
+    if len(observation_objs[ix].cmes):
+        sphinx.all_observed_cmes = observation_objs[ix].cmes
+    
+    #Save the last flare in time as the flare associated with the observed SEP event
+    for cme in observation_objs[ix].cmes:
+        if pd.isnull(sphinx.observed_sep_cme.speed):
+            sphinx.observed_sep_cme = cme
+        else:
+            if not pd.isnull(cme.start_time) and not pd.isnull(sphinx.observed_sep_cme.start_time):
+                if cme.start_time > sphinx.observed_sep_cme.start_time:
+                    sphinx.observed_sep_cme = cme
+            elif not pd.isnull(cme.liftoff_time) and not pd.isnull(sphinx.observed_sep_cme.liftoff_time):
+                if cme.liftoff_time > sphinx.observed_sep_cme.liftoff_time:
+                    sphinx.observed_sep_cme = cme
 
 
 
@@ -1688,13 +1687,13 @@ def pred_win_sep_overlap(sphinx, fcast, obs_values, observation_objs,
 
     #Return if no prediction
     if pd.isnull(fcast.prediction_window_start):
-        return [None]*len(obs_values[energy_key]['dataframes'][0])
+        return
     #Extract desired threshold
     obs_thresholds = obs_values[energy_key]['thresholds']
     try:
         ix = obs_thresholds.index(threshold)
     except:
-        return [None]*len(obs_values[energy_key]['dataframes'][0])
+        return
 
     #Check if time is before
     obs = obs_values[energy_key]['dataframes'][ix]
@@ -1703,6 +1702,7 @@ def pred_win_sep_overlap(sphinx, fcast, obs_values, observation_objs,
     #Prescribed logic includes prediction windows that span the observed SEP start,
     #that are fully contained within the observed SEP event, and span the
     #observed SEP end.
+    #Comparisons that include pd.NaT return False.
     overlap_start = (obs['start_time'] >= pd.Timestamp(pred_win_st))\
         & (obs['start_time'] <= pd.Timestamp(pred_win_end))
     overlap_end = (obs['end_time'] >= pd.Timestamp(pred_win_st))\
@@ -1749,13 +1749,13 @@ def observed_ongoing_event(sphinx, fcast, obs_values, observation_objs,
 
     #Return if no prediction
     if pd.isnull(fcast.prediction_window_start):
-        return [None]*len(obs_values[energy_key]['dataframes'][0])
+        return
     #Extract desired threshold
     obs_thresholds = obs_values[energy_key]['thresholds']
     try:
         ix = obs_thresholds.index(threshold)
     except:
-        return [None]*len(obs_values[energy_key]['dataframes'][0])
+        return
 
     #Check if time is before
     obs = obs_values[energy_key]['dataframes'][ix]
@@ -1801,6 +1801,78 @@ def observed_ongoing_event(sphinx, fcast, obs_values, observation_objs,
 
 
 
+def is_subevent(sphinx, obs_values, energy_key, threshold):
+    """ Calculate the boolean arrays that indicate if there is an
+        ongoing SEP event at the start of the prediction window.
+        
+        Load information into sphinx object.
+        
+    Input:
+    
+        :sphinx: (SPHINX Object) initialized and contains observation
+            forecast information
+        :fcast: (Forecast Object) a specific forecast
+        :obs_values: (pandas Dataframe) for one energy channel and
+            all thresholds
+        :observation_objs: (array of Observation objects) all
+            observations for a specific energy channel
+        :threshold: (dict) {'threshold':10, 'units': Unit("MeV")}
+            
+    Ouput:
+        
+        None
+            
+    """
+
+    thresh_key = objh.threshold_to_key(threshold)
+
+    #Extract desired threshold
+    obs_thresholds = obs_values[energy_key]['thresholds']
+    try:
+        ix = obs_thresholds.index(threshold)
+    except:
+        return
+
+    #Check if time is before
+    obs = obs_values[energy_key]['dataframes'][ix]
+    subevent = obs['subevent'].to_list()
+    
+    if sphinx.overlapping_indices:
+        for ix in sphinx.overlapping_indices:
+            sphinx.is_subevent[thresh_key].append(subevent[ix])
+            
+            #sphinx.is_subevent[thresh_key].extend(obs['subevent'].iloc[sphinx.overlapping_indices].to_list())
+
+    return
+
+
+def any_sep_events_in_prediction_window(fcast, obs_obj):
+    """ If there are any event_lengths in observation_obj, check if
+        they overlap with the prediction window. This is to supplement 
+        whether a SubEvent the is present in the observations occurs 
+        inside a forecast prediction window.
+        
+    """
+    pred_win_st = fcast.prediction_window_start
+    pred_win_end = fcast.prediction_window_end
+
+    if len(obs_obj.event_lengths) == 0:
+        return False
+
+    overlaps = False
+    for ev in obs_obj.event_lengths:
+        overlap_start = (ev.start_time >= pd.Timestamp(pred_win_st))\
+            & (ev.start_time <= pd.Timestamp(pred_win_end))
+        overlap_end = (ev.end_time >= pd.Timestamp(pred_win_st))\
+            & (ev.start_time <= pd.Timestamp(pred_win_end))
+
+        is_overlap = overlap_start | overlap_end
+        if is_overlap:
+            overlaps = True
+
+    return overlaps
+
+
 ###### MATCHING AND EXTRACTING OBSERVED VALUES ########
 def is_source_eruption(is_source_flare, is_source_cme):
     """ Check source flare and soure CME status to determine if 
@@ -1813,229 +1885,355 @@ def is_source_eruption(is_source_flare, is_source_cme):
             CMEs were provided with the observations so revert to old logic
         
     """
-    is_source = None
-    if is_source_flare is not None and is_source_cme is None:
-        is_source = is_source_flare
-    elif is_source_flare is None and is_source_cme is not None:
-        is_source = is_source_cme
-    elif is_source_flare is not None and is_source_cme is not None:
-        is_source = is_source_flare or is_source_cme
-
-    return is_source
+    if is_source_flare is True or is_source_cme is True:
+        return True
+    if is_source_flare is False or is_source_cme is False:
+        return False
+    return None
 
 
-def match_observed_onset_peak(sphinx, observation_obj,
-    is_eruption_in_range, is_trigger_before_onset_peak,
-    is_input_before_onset_peak, is_pred_sep_overlap,
-    is_source_flare, is_source_cme):
-    """ Apply criteria to determine if a particular observation matches
-        with the peak intensity prediction.
-        If identified, save the observed peak_intensity to the SPHINX object.
-       
-        - Prediction window overlaps with observation
-        - The last trigger/input time is before the observed peak intensity
-        - Eruption is associated with observed SEP (if known)
-        - Last eruption within specific range before threshold crossing
-        - The prediction window overlaps with an SEP event in any threshold -
-            only a comparison when there is an SEP event
-            NEED TO ADD IN COMPARISON WHEN NO SEP EVENT
-        - The flare or CME is the known source of the observed SEP
+class Outcome(enum.Enum):
+    """ WHAT ONE OBSERVATION MEANS FOR ONE FORECAST (SEE classify).
+        EACH NAME FOLLOWS THE MATCH STATUS IT USUALLY PRODUCES.
+        THE TABLE OF EACH QUANTITY (E.G. PEAK_RESULTS) GIVES THE STATUS TEXT.
+    """
+    # "No SEP Event"
+    NO_SEP_EVENT = 1
+    # "No SEP Event (SubEvent)": NO EVENT IN THE WINDOW, BUT THE SOURCE ERUPTION MATCHES
+    NO_SEP_EVENT_SUBEVENT = 2
+    # "Trigger associated with observed SEP but SEP not in prediction window"
+    TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW = 3
+    # "Trigger not associated with observed SEP"
+    TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP = 4
+    # "Eruption Out of Range"
+    ERUPTION_OUT_OF_RANGE = 5
+    # "Cannot Evaluate"
+    CANNOT_EVALUATE = 6
+    # "Ongoing SEP Event"
+    ONGOING_SEP_EVENT = 7
+    # "Trigger/Input after Observed Phenomenon"
+    TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON = 8
+    # "SEP Event"
+    SEP_EVENT = 9
 
-    Input:
+
+OUTCOME_MATCH_STATUS = {
+    Outcome.NO_SEP_EVENT: "No SEP Event",
+    Outcome.NO_SEP_EVENT_SUBEVENT: "No SEP Event (SubEvent)",
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: "Trigger associated with observed SEP but SEP not in prediction window",
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: "Trigger not associated with observed SEP (No SEP Event)",
+    Outcome.ERUPTION_OUT_OF_RANGE: "Eruption Out of Range (No SEP Event)",
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON: "Trigger/Input after Observed Phenomenon",
+    Outcome.SEP_EVENT: "SEP Event",
+    Outcome.ONGOING_SEP_EVENT: "Ongoing SEP Event",
+    Outcome.CANNOT_EVALUATE: "Cannot Evaluate (Null Observed Time)"
+}
+
+#When there is an SEP event, want to prioritize certain outcomes
+#when there are multiple observations overlapping with a prediction window
+#The string values are saved to the SPHINX object as match statuses,
+#so use the strings as keys.
+OUTCOME_PRIORITY = {
+    OUTCOME_MATCH_STATUS[Outcome.SEP_EVENT]: 0,
+    OUTCOME_MATCH_STATUS[Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON]: 1,
+    OUTCOME_MATCH_STATUS[Outcome.ONGOING_SEP_EVENT]: 2,
+    OUTCOME_MATCH_STATUS[Outcome.NO_SEP_EVENT_SUBEVENT]: 3,
+    OUTCOME_MATCH_STATUS[Outcome.NO_SEP_EVENT]: 4,
+    OUTCOME_MATCH_STATUS[Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW]: 4,
+    OUTCOME_MATCH_STATUS[Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP]: 4,
+    OUTCOME_MATCH_STATUS[Outcome.ERUPTION_OUT_OF_RANGE]: 4,
+    OUTCOME_MATCH_STATUS[Outcome.CANNOT_EVALUATE]: 4
+}
+
+
+def all_known(*values):
+    """ True IF EVERY KNOWN VALUE IS True, False IF ANY IS False, None IF NONE IS KNOWN """
+    known = [v for v in values if v is not None]
+    return all(known) if known else None
+
+
+def match_forecast_to_observation(quantity, observation_obj,
+    is_source_flare, is_source_cme,
+    is_eruption_in_range,
+    prediction_window_sep_overlap,
+    trigger_before, input_before,
+    is_subevent,
+    threshold_crossed_in_pred_win=None):
+    """
+        sphinx.is_eruption_in_range[thresh_key][i],
+        sphinx.triggers_before_peak_intensity[i],
+        sphinx.inputs_before_peak_intensity[i],
+        sphinx.prediction_window_sep_overlap[thresh_key][i],
+        sphinx.is_source_flare[i],
+        sphinx.is_source_cme[i],
+        sphinx.threshold_crossed_in_pred_win[i]
         
-        The ith entry for the various boolean arrays created that are the length
-        of all of the observations read into the code.
+        quantity: peak_intensity, peak_intensity_max, all_clear, sep_start, sep_end
         
-    Output:
-    
-        :peak_criteria: (bool) a single boolean indicating whether a
-            match was made for a specific observation and threshold
-        
-        The SPHINX object is updated with observed values if peak_criteria
-        is found to be true.
+        is_source_flare, is_source_cme: 
+            True - forecast flare/CME explicit match with SEP event (or SubEvent) 
+            False - forecast flare/CME explicitly not a match with SEP event 
+            None - forecast does not use flare/CME triggers or observations didn't provide associations
+            
+        is_eruption_in_range:
+            True - eruption (flare/CME) within 72 to 0.15 hours prior to SEP threshold crossing
+            False - eruption outside of this time range
+            None - model doesn't use flare/CME triggers or no threshold crossing in the prediction window
+            
+        prediction_window_sep_overlap:
+            True - An SEP event overlaps with some part of the prediction window; This could
+                be any part of the SEP event or the prediction window could be contained 
+                within the SEP event; No requirement that the SEP start/threshold crossing
+                occurs inside the prediction window.
+            False - No SEP event in the prediction window; No event or SubEvent
+            
+        trigger_before, input_before:
+            True - All forecast triggers/inputs before the observed quantity; IS a forecast
+            False - Some forecast triggers/inputs after the observed quantity; NOT a forecast
+            None - Forecast doesn't use triggers/inputs (can't both be None or already removed)
+            
+        threshold_crossed_in_pred_win (optional):
+            True - SEP threshold crossing/start time occurred inside of the prediction window
+            False - No threshold crossing in the prediction window, which could mean 
+                No SEP Event, SubEvent, or Ongoing SEP Event
 
     """
-    #Already identified SEP event in a matched observation. Don't overwrite.
-    if sphinx.peak_intensity_match_status == "SEP Event":
-        return None
 
-    #ONSET PEAK
-    #Both triggers and inputs before onset peak time
-    trigger_input_peak = None #None if no SEP event
-    if is_trigger_before_onset_peak is not None:
-        trigger_input_peak = is_trigger_before_onset_peak
-    if is_input_before_onset_peak is not None:
-        if trigger_input_peak is None:
-            trigger_input_peak = is_input_before_onset_peak
-        else:
-            trigger_input_peak = trigger_input_peak and \
-                is_input_before_onset_peak
-    
-    #If known that this forecast and observation are a match because they are
-    #both associated with the same flare or same CME
+    outcome = None
+    match_how = None
+
+    #Is this forecast and observation a match because they are
+    #both associated with the same flare or same CME?
+    #True - explicit match between forecast and observed SEP flare/CME
+    #False - forecast and observed SEP are explicitly not matched because not
+    #   from the same flare/CME
+    #None - model doesn't use flare/CME triggers OR observations not prepared with
+    #   flare/CME associations (which then defaults to old "guessing" logic)
     is_source = is_source_eruption(is_source_flare, is_source_cme)
+    if is_source is not None:
+        match_how = "Known SEP Trigger"
 
-    #Check if SEP event overlaps at all with prediction window
-    if not is_pred_sep_overlap:
-        sphinx.peak_intensity_match_status = "No SEP Event"
-        peak_criteria = False
+    #===== NO SEP EVENT =========
+    #1) There is no SEP event in the prediction window
+    #-------------------------------------------------
+    if not prediction_window_sep_overlap:
+        #No explicit flare/CME matching
+        if is_source is None:
+            if is_subevent:
+                #"No SEP Event (SubEvent)"
+                outcome = Outcome.NO_SEP_EVENT_SUBEVENT
+            elif not is_subevent:
+                #"No SEP Event"
+                outcome = Outcome.NO_SEP_EVENT
+        
+        #Forecast flare/CME explicitly matched to SEP event or SubEvent
+        elif is_source:
+            if is_subevent:
+                #"No SEP Event (SubEvent)"
+                outcome = Outcome.NO_SEP_EVENT_SUBEVENT
+            elif not is_subevent:
+                #Forecast matched to a SEP event, but the SEP event isn't in the
+                #prediction window
+                #"Trigger associated with observed SEP but SEP not in prediction window"
+                outcome = Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW
+                
+
+        #Forecast explicitly NOT matched to SEP event or SubEvent by flare/CME
+        elif not is_source:
+            #"No SEP Event"
+            outcome = Outcome.NO_SEP_EVENT
+
+
+    #===== SEP EVENT =========
+    #2) There is an SEP event in the prediction window
+    #-------------------------------------------------
+    #This criteria ONLY specifies that the prediction window overlaps with
+    #some part of a SEP event. It does not require that the SEP event
+    #start inside the prediction window.
+    #For peak and SEP end, is_pred_sep_overlap is sufficient, since predicting SEP timing is difficult.
+    #For All Clear and SEP start, the SEP threshold crossing must be in the prediction window.
+    if prediction_window_sep_overlap:
     
-    #Model had access to information after the onset peak, so not considered
-    #a forecast
-    elif trigger_input_peak is not None and not trigger_input_peak: #precedence
-        sphinx.peak_intensity_match_status = "Trigger/Input after Observed Phenomenon"
-        peak_criteria = False
+        #Are all triggers and inputs used to make the forecast prior to the observed
+        #quantity? - Is this a true forecast?
+        #True - real forecast
+        #False - data used after phenomenon predicted already occurred; not a forecast
+        #None - can occur if a null time is compared to the triggers/inputs (e.g., onset peak time pd.NaT)
+        trigger_input_ok = all_known(trigger_before, input_before)
 
-    #Model doesn't use flare/CME triggers; default to old logic
-    elif trigger_input_peak and is_source is None and is_eruption_in_range is None:
-        peak_criteria = True #match with SEP due to overlap
-
-    #Determine whether the flare/CME that triggered the prediction is the same
-    #as caused an observed SEP event
-    elif is_source is not None:
-        peak_criteria = is_source
-        if is_source is False:
-            sphinx.peak_intensity_match_status = "Trigger not associated with observed SEP"
-        sphinx.match_how = "Known SEP Trigger"
-
-    #If not triggered model or don't have flare/CME info stored with observations
-    else:
-        #If need, revert back to old logic checking if the eruption
-        #is in an appropriate time range
-        if is_eruption_in_range is not None:
-            peak_criteria = is_eruption_in_range
-            if not is_eruption_in_range:
-                sphinx.peak_intensity_match_status = "Eruption Out of Range"
-        else:
-            peak_criteria = True #match with SEP due to overlap
+        #3) Is THIS forecast associated with THIS SEP event?
+        #---------------------------------------------------
+        #FORECAST NOT ASSOCIATED WITH THE SEP EVENT IN THE PREDICTION WINDOW
+        #No explicit flare/CME matching, but forecast uses flare/CME triggers - check timing wrt SEP event
+        if is_source is None and is_eruption_in_range is False:
+            #"Eruption Out of Range (No SEP Event)"
+            outcome = Outcome.ERUPTION_OUT_OF_RANGE
+        #Explicit flare/CME matching
+        elif is_source is False:
+            #"Trigger not associated with observed SEP (No SEP Event)"
+            outcome = Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP
 
 
+        #FORECAST IS ASSOCIATED WITH THE SEP EVENT IN THE PREDICTION WINDOW
+        elif trigger_input_ok is None:
+            #Time of observed phenomenon was null, cannot evaluate whether the
+            #triggers/inputs were first and cannot evaluate forecast.
+            outcome = Outcome.CANNOT_EVALUATE
 
-    logger.debug(sphinx.peak_intensity_match_status)
- 
-    if peak_criteria:
-        #logging
-        logger.debug("Observed peak_intensity matched:")
-        logger.debug(observation_obj.source)
-        logger.debug(observation_obj.peak_intensity.intensity)
-        logger.debug(observation_obj.peak_intensity.time)
+        #Forecast does not use eruption (flare/CME) triggers; use only the timing
+        #of the model inputs and the fact that there is an SEP event in the prediction window
+        elif is_source is None and is_eruption_in_range is None:
+            #Not a forecast
+            if not trigger_input_ok:
+                #"Trigger/Input after Observed Phenomenon"
+                outcome = Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON
+            if trigger_input_ok:
+                #"SEP Event"
+                outcome = Outcome.SEP_EVENT
+
+        #No explicit flare/CME matching, but forecast uses flare/CME triggers - check timing wrt SEP event
+        elif is_source is None and is_eruption_in_range:
+            #Not a forecast
+            if not trigger_input_ok:
+                #"Trigger/Input after Observed Phenomenon"
+                outcome = Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON
+            #Is a forecast
+            if trigger_input_ok:
+                #"SEP Event"
+                outcome = Outcome.SEP_EVENT
+            
+        #Explicit flare/CME matching
+        elif is_source:
+            #Not a forecast
+            if not trigger_input_ok:
+                #"Trigger/Input after Observed Phenomenon"
+                outcome = Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON
+            #Is a forecast
+            if trigger_input_ok:
+                #"SEP Event"
+                outcome = Outcome.SEP_EVENT
+
+
+        #4) Does the SEP threshold crossing occur in the prediction window?
+        #------------------------------------------------------------------
+        #For All Clear, Probability, and Start Time
+        #If the forecast is associated with this SEP event and overlaps with the SEP
+        #event, but the threshold crossing not in the prediction window, then the
+        #event must have already started before the prediction window.
+        check_thresh = ['all_clear', 'probability', 'sep_start']
+        if quantity in check_thresh and outcome == Outcome.SEP_EVENT:
+            if not threshold_crossed_in_pred_win:
+                #"Ongoing SEP Event"
+                outcome = Outcome.ONGOING_SEP_EVENT
+
+    return outcome, match_how
+
+
+
+######## ONSET PEAK AND MAX FLUX ########
+#Match observed peak to forecast?
+#Allow comparison between SEP events and SubEvents.
+#True - compare observed peak to forecast
+#False - do not compare observed peak to forecast or no SEP event
+PEAK_RESULTS = {
+    Outcome.NO_SEP_EVENT:                             False,
+    Outcome.NO_SEP_EVENT_SUBEVENT:                    True,
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: False,
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON:  False,
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: False,
+    Outcome.ERUPTION_OUT_OF_RANGE:                    False,
+    Outcome.SEP_EVENT:                                True,
+    Outcome.CANNOT_EVALUATE:                          False,
+    #Outcome.ONGOING_SEP_EVENT - can't get this result
+}
+
+def match_observed_peak(quantity, sphinx, observation_obj,
+    is_source_flare, is_source_cme,
+    is_eruption_in_range,
+    prediction_window_sep_overlap,
+    trigger_before, input_before,
+    is_subevent):
+    """ Set the observed values that should be compared to the forecasted peak. 
+        There is one peak value per energy channel and per observation object
+        because the peak doesn't depend on threshold.
         
-        sphinx.observed_match_peak_intensity_source = observation_obj.source
-        sphinx.observed_peak_intensity = observation_obj.peak_intensity
-        sphinx.peak_intensity_match_status = "SEP Event"
-
-    return peak_criteria
-
-
-def match_observed_max_flux(sphinx, observation_obj,
-    is_eruption_in_range, is_trigger_before_max_time,
-    is_input_before_max_time, is_pred_sep_overlap,
-    is_source_flare, is_source_cme):
-    """ Apply criteria to determine if a particular observation matches
-        with the maximum flux (peak_intensity_max) prediction.
-        If identified, save the observed peak_intensity_max to the SPHINX object.
-       
-        - Prediction window overlaps with observation
-        - Eruption is associated with observed SEP (if known)
-        - Last eruption within specified range before threshold crossing
-        - The prediction window overlaps with an SEP event in any threshold -
-            only a comparison when there is an SEP event
-            NEED TO ADD IN COMPARISON WHEN NO SEP EVENT
-        - The last trigger/input time if before the observed peak intensity
-
-    Input:
-        
-        The ith entry for the various boolean arrays created that are the length
-        of all of the observations read into the code.
-
-    Output:
+        quantity: 
+            peak_intensity - observed onset peak (may or may not be a value)
+            peak_intensity_max - maximum during SEP event (always a value)
     
-        :max_criteria: (bool) a single boolean indicating whether a
-            match was made for a specific observation and threshold
-        
-        The SPHINX object is updated with observed values if max_criteria
-        is found to be true.
-
     """
+    #Precendence for observation matches that result in SEP Event or SubEvent matches.
+    #For long prediction window, may have multiple observations matched to a single forecast.
+    #Each observation will result in its own separate match status.
+    #Don't want a valid SEP match to get overwritten by a second observation with no SEP in it.
+    do_not_overwrite = [OUTCOME_MATCH_STATUS[Outcome.SEP_EVENT], OUTCOME_MATCH_STATUS[Outcome.NO_SEP_EVENT_SUBEVENT]]
     
-    #Already identified SEP event in a matched observation. Don't overwrite.
-    if sphinx.peak_intensity_max_match_status == "SEP Event":
+    match_status_attr = quantity + "_match_status"
+    current_match_status = getattr(sphinx, match_status_attr)
+
+    #PRECEDENCE - SEP Event: Already identified SEP event in a matched observation. Don't overwrite.
+    if current_match_status == OUTCOME_MATCH_STATUS[Outcome.SEP_EVENT]:
         return None
- 
-    #Both triggers and inputs before max flux time
-    trigger_input_max = None #None if no SEP event
-    if is_trigger_before_max_time is not None:
-        trigger_input_max = is_trigger_before_max_time
-    if is_input_before_max_time is not None:
-        if trigger_input_max is None:
-            trigger_input_max = is_input_before_max_time
-        else:
-            trigger_input_max = trigger_input_max and \
-                is_input_before_max_time
 
-    #If known that this forecast and observation are a match because they are
-    #both associated with the same flare or same CME
-    is_source = is_source_eruption(is_source_flare, is_source_cme)
+    #How does the observation compare to the forecast?
+    outcome, match_how = match_forecast_to_observation(quantity, observation_obj,
+        is_source_flare, is_source_cme, is_eruption_in_range, prediction_window_sep_overlap,
+        trigger_before, input_before, is_subevent)
+    
+    match_status = OUTCOME_MATCH_STATUS[outcome]
+    
+    #If previously set a match status of SEP Event or No SEP Event (SubEvent) and this
+    #current observation match status is something other than those, don't overwrite.
+    if current_match_status in do_not_overwrite and match_status not in do_not_overwrite:
+        return None
+    
+    sphinx.match_how = match_how
+    setattr(sphinx, match_status_attr, match_status)
 
-    #Check if SEP event overlaps at all with prediction window
-    if not is_pred_sep_overlap:
-        sphinx.peak_intensity_max_match_status = "No SEP Event"
-        max_criteria = False
+    #SAVE THE OBSERVED PEAK FLUX INFORMATION
+    #Should the observed peak value be saved and compared to the forecast?
+    peak_status = PEAK_RESULTS[outcome]
+    if peak_status:
+        setattr(sphinx, "observed_match_" + quantity + "_source", observation_obj.source)
+        setattr(sphinx, "observed_" + quantity, getattr(observation_obj, quantity))
+        logger.debug("Observed %s matched: %s", quantity, observation_obj.source)
 
-    #Model had access to information after the onset peak, so not considered
-    #a forecast
-    elif trigger_input_max is not None and not trigger_input_max: #precedence
-        sphinx.peak_intensity_max_match_status = "Trigger/Input after Observed Phenomenon"
-        max_criteria = False
+    logger.debug("%s: %s", match_status_attr, match_status)
 
-    #Model doesn't use flare/CME triggers; default to old logic
-    elif trigger_input_max and is_source is None and is_eruption_in_range is None:
-        max_criteria = True #match with SEP due to overlap
-
-    #Determine whether the flare/CME that triggered the prediction is the same
-    #as caused an observed SEP event
-    elif is_source is not None:
-        max_criteria = is_source
-        if is_source is False:
-            sphinx.peak_intensity_max_match_status = "Trigger not associated with observed SEP"
-        sphinx.match_how = "Known SEP Trigger"
-
-    #If not triggered model or don't have flare/CME info stored with observations
-    else:
-        #If need, revert back to old logic checking if the eruption
-        #is in an appropriate time range
-        if is_eruption_in_range is not None:
-            max_criteria = is_eruption_in_range
-            if not is_eruption_in_range:
-                sphinx.peak_intensity_max_match_status = "Eruption Out of Range"
-        else:
-            max_criteria = True #match with SEP due to overlap
+    return peak_status
 
 
 
-    logger.debug(sphinx.peak_intensity_max_match_status)
 
-    if max_criteria:
-        sphinx.observed_match_peak_intensity_max_source = observation_obj.source
-        sphinx.observed_peak_intensity_max = observation_obj.peak_intensity_max
-        sphinx.peak_intensity_max_match_status = "SEP Event"
+######## ALL CLEAR ########
+#Match observation to forecast - value of All Clear
+#False - SEP Event
+#True - Clear, No Event
+#None - Do not evaluate
+ALL_CLEAR_RESULTS = {
+    Outcome.NO_SEP_EVENT:                             True,
+    Outcome.NO_SEP_EVENT_SUBEVENT:                    True,
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: None,
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON:  None,
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: True,
+    Outcome.ERUPTION_OUT_OF_RANGE:                    True,
+    Outcome.SEP_EVENT:                                False,
+    Outcome.CANNOT_EVALUATE:                          None,
+    Outcome.ONGOING_SEP_EVENT:                        None,
+}
 
-    return max_criteria
 
-
-def match_all_clear(sphinx, observation_obj, is_win_overlap,
-    is_eruption_in_range, trigger_input_start, contains_thresh_cross,
-    is_sep_ongoing, is_source_flare, is_source_cme):
+def match_all_clear(sphinx, observation_obj,
+    is_source_flare, is_source_cme,
+    is_eruption_in_range,
+    prediction_window_sep_overlap,
+    trigger_before, input_before,
+    is_subevent,
+    threshold_crossed_in_pred_win):
     """ Apply criteria to determine the observed All Clear status for a
-        particular forecast.
-       
-        - Prediction window overlaps with observation
-        - There is no ongoing SEP event at the start of the prediction window
-        - The last trigger/input time if before the threshold crossing
-        - Eruption is associated with observed SEP (if known)
-        - Last eruption within 24 hrs - a few mins before threshold crossing
-        - Observed SEP event, i.e. Threshold crossed in prediction window = False All Clear
-        - No observed SEP event, i.e. threshold not crossed in prediction window = True All Clear
+        particular forecast. Applies to all_clear field in JSONs, which
+        has only one value and is determined by one standard threshold.
+        Doesn't depend on threshold (or is set to one threshold).
 
     Input:
         
@@ -2052,6 +2250,10 @@ def match_all_clear(sphinx, observation_obj, is_win_overlap,
         because it means that this particular observation doesn't match
         
     """
+    #Note that the default value for sphinx.observed_all_clear.all_clear_boolean is None
+    #The logic below may or may not explicitly change that value.
+    
+    #IF SET BY A PREVIOUS OBSERVATION IN THE PREDICTION WINDOW
     #If it was already found that a threshold was crossed in a matched
     #observation and the all clear status was set to False, don't overwrite
     #with another observation later in the prediction window
@@ -2059,156 +2261,92 @@ def match_all_clear(sphinx, observation_obj, is_win_overlap,
     if sphinx.observed_all_clear.all_clear_boolean == False: #stated explicitly
         return None
 
-    #Check is prediction triggered by flare or CME known to be associated with
-    #observed SEP event.
-    #is_source controls the logic if it is not None
-    #Will be all None for every observation in prediction window or
-    #True for matched observation and False for all other observations
-    is_source = is_source_eruption(is_source_flare, is_source_cme)
 
-    #Observation does not overlap with prediction window
-    if not is_win_overlap: # this code is never touched! -- LS-code-comment -- should be now, KW
-        all_clear_status = None
-        #Prediction is associated with an observed SEP event, but
-        #the prediction window didn't include the SEP event in it.
-        if is_source:
-            sphinx.all_clear_match_status = "Trigger associated with observed SEP but SEP not in prediction window"
+    #How does the observation compare to the forecast?
+    outcome, match_how = match_forecast_to_observation('all_clear', observation_obj,
+        is_source_flare, is_source_cme, is_eruption_in_range, prediction_window_sep_overlap,
+        trigger_before, input_before, is_subevent,
+        threshold_crossed_in_pred_win=threshold_crossed_in_pred_win)
+    
+    match_status = OUTCOME_MATCH_STATUS[outcome]
+    
+    #Check if match status and values already set to a status we do not want to overwrite
+    if sphinx.all_clear_match_status != "":
+        if OUTCOME_PRIORITY[match_status] <= OUTCOME_PRIORITY[sphinx.all_clear_match_status]:
+            sphinx.all_clear_match_status = match_status
         else:
-            #This most likely occurs if an SEP event with within 72 hours of the
-            #forecast flare/CME trigger, but was not caused by the same flare/CME.
-            #There would be an earlier observation in the prediction window that gives
-            #the right match status. Don't want to overwrite.
-            #So, if match status not already set by comparison with a previous observation.
-            if sphinx.all_clear_match_status == "":
-                sphinx.all_clear_match_status = "Observation not in prediction window"
-        return all_clear_status
-
-
-    #If already matched to an ongoing SEP event, ensure that a second
-    #event in the prediction window doesn't overwrite the previous
-    #match status unless the prediction should be associated to the
-    #second event.
-    if sphinx.all_clear_match_status == "Ongoing SEP Event":
-        #If there's a flare/cme trigger and an event is already ongoing,
-        #check if might be associated with a second event in the prediction window.
-        if is_source is not None:
-            #This eruption not associated with a second observed SEP, then
-            #nothing to be done and maintain the Ongoing SEP Event status.
-            #Otherwise, if the eruption is associated with a second event,
-            #continue in the logic below
-            if not is_source:
-                return None
-        elif is_eruption_in_range is not None:
-            #If there's an eruption and it's not associated, then there's
-            #nothing to be done and maintain the Ongoing SEP Event status.
-            #Otherwise, if there is an eruption in range with a second event
-            #in the prediction window, then continue on with the logic below
-            if not is_eruption_in_range:
-                return None
-    
-    #Save thresholds in All_Clear object
-    ac = cl.All_Clear(None, observation_obj.all_clear.threshold,
-        observation_obj.all_clear.threshold_units,
-        observation_obj.all_clear.probability_threshold)
-    sphinx.observed_all_clear = ac
-    
-    all_clear_status = None
+            return None
+    else:
+        sphinx.all_clear_match_status = match_status
         
-    #Prediction and observation windows overlap
-    #If ongoing SEP event at start of prediction window, no match
-    if is_sep_ongoing: #can be True, False, None
-        all_clear_status = None
-        sphinx.observed_match_all_clear_source = observation_obj.source
-        sphinx.all_clear_match_status = "Ongoing SEP Event"
-        return all_clear_status
-    
-    #If there is no threshold crossing in prediction window,
-    #then observed all clear is True
-    if not contains_thresh_cross:
-        all_clear_status = True
-        if is_source == False or is_source is None:
-            sphinx.all_clear_match_status = "No SEP Event"
-        elif is_source:
-            sphinx.all_clear_match_status = "No SEP Event (SubEvent)"
+    sphinx.match_how = match_how
 
+    #Observed value of All Clear - True (No Event), False (Event), None (do not evaluate)
+    all_clear_status = ALL_CLEAR_RESULTS[outcome]
+    sphinx.observed_match_all_clear_source = observation_obj.source
+    sphinx.observed_all_clear.all_clear_boolean = all_clear_status
 
-    #If there is a threshold crossing in the prediction window
-    if contains_thresh_cross:
-        #The triggers and inputs must all be before threshold crossing
-        #Don't set all clear status, this forecast not relevant to SEP with
-        #threshold crossing in the prediction window because it's not really
-        #a forecast.
-        if trigger_input_start is not None and not trigger_input_start:
-            all_clear_status = None
-            sphinx.all_clear_match_status = "Trigger/Input after Observed Phenomenon"
-            return all_clear_status
-
-        #Model doesn't use flare/CME triggers; default to old logic
-        elif trigger_input_start and is_source is None and is_eruption_in_range is None:
-            sphinx.all_clear_match_status = "SEP Event"
-            all_clear_status = False #match with SEP due to overlap
-
-        #If known that this forecast and observation are a match because they are
-        #both associated with the same flare or same CME
-        elif is_source is not None:
-            sphinx.match_how = "Known SEP Trigger"
-            if is_source:
-                #Observed all clear is False
-                sphinx.all_clear_match_status = "SEP Event"
-                all_clear_status = False
-            else:
-                all_clear_status = True
-                sphinx.all_clear_match_status = "Trigger not associated with observed SEP"
-
-        #If prediction does not use flare or CME triggers OR observations didn't include
-        #any associated triggers, then revert to old logic
-        elif is_source is None:
-            #The eruption must occur in the right time range
-            if is_eruption_in_range is not None:
-                if not is_eruption_in_range:
-                    all_clear_status = True
-                    sphinx.all_clear_match_status = "Eruption Out of Range"
-                else:
-                    #Observed all clear is False
-                    sphinx.all_clear_match_status = "SEP Event"
-                    all_clear_status = False
-
-
-    #all_clear_status = True or False gets to this point
     #logging
     logger.debug("Prediction window: " + str(sphinx.prediction.prediction_window_start)
         + " to " + str(sphinx.prediction.prediction_window_end))
-    #All clear status
-    logger.debug("Observed all_clear matched:")
-    logger.debug("  " + observation_obj.source)
-    logger.debug("  " + str(all_clear_status))
-    logger.debug(sphinx.all_clear_match_status)
+    logger.debug(f"Observed all_clear matched: {all_clear_status} {match_status} {observation_obj.source}")
 
-
-    sphinx.observed_match_all_clear_source = observation_obj.source
-    sphinx.observed_all_clear.all_clear_boolean = all_clear_status
 
     return all_clear_status
 
 
+######## SEP START TIME ########
+#Match observation to forecast - match SEP start?
+#False - No Event
+#True - Event
+#None - Do not evaluate
+SEP_START_RESULTS = {
+    Outcome.NO_SEP_EVENT:                             False,
+    Outcome.NO_SEP_EVENT_SUBEVENT:                    False,
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: None,
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON:  None,
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: False, #No SEP Event
+    Outcome.ERUPTION_OUT_OF_RANGE:                    False, #No SEP Event
+    Outcome.SEP_EVENT:                                True,
+    Outcome.CANNOT_EVALUATE:                          None,
+    Outcome.ONGOING_SEP_EVENT:                        None,
+}
 
-def match_sep_quantities(sphinx, observation_obj, thresh, is_win_overlap,
-    is_eruption_in_range, trigger_input_start, contains_thresh_cross,
-    is_sep_ongoing, is_source_flare, is_source_cme):
+
+######## PROBABILITY VALUE ########
+#Match observation to forecast
+#0.0 - No Event
+#1.0 - Event
+#None - Do not evaluate
+PROBABILITY_RESULTS = {
+    Outcome.NO_SEP_EVENT:                             0.0,
+    Outcome.NO_SEP_EVENT_SUBEVENT:                    0.0,
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: None,
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON:  None,
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: 0.0,
+    Outcome.ERUPTION_OUT_OF_RANGE:                    0.0,
+    Outcome.SEP_EVENT:                                1.0,
+    Outcome.CANNOT_EVALUATE:                          None,
+    Outcome.ONGOING_SEP_EVENT:                        None,
+}
+
+
+def match_sep_start(thresh, sphinx, observation_obj,
+    is_source_flare, is_source_cme,
+    is_eruption_in_range,
+    prediction_window_sep_overlap,
+    trigger_before, input_before,
+    is_subevent,
+    threshold_crossed_in_pred_win):
     """ Apply criteria to determine if a forecast occurs prior to SEP
         start time and extract all relevant SEP quantities.
+        The SEP start time and probability do depend on threshold.
         
         The SEP quantities returned are all related to the start time of
         the SEP event. This requires that the forecast come in prior to the
         threshold crossing.
         - start time, threshold crossing time, probability
        
-       Matching:
-        - Prediction window overlaps with observation
-        - There is no ongoing SEP event at the start of the prediction window
-        - Eruption is associated with observed SEP (if known)
-        - Last eruption within specified time range before threshold crossing
-        - The last trigger/input time is before the threshold crossing
 
     Input:
         
@@ -2241,176 +2379,101 @@ def match_sep_quantities(sphinx, observation_obj, thresh, is_win_overlap,
     if sphinx.sep_match_status[thresh_key] == 'SEP Event':
         return None
 
-    sep_status = None
+    #How does the observation compare to the forecast?
+    outcome, match_how = match_forecast_to_observation('sep_start', observation_obj,
+        is_source_flare, is_source_cme, is_eruption_in_range, prediction_window_sep_overlap,
+        trigger_before, input_before, is_subevent,
+        threshold_crossed_in_pred_win=threshold_crossed_in_pred_win)
 
-    #Check is prediction triggered by flare or CME known to be associated with
-    #observed SEP event.
-    #is_source controls the logic if it is not None
-    #Will be all None for every observation in prediction window or
-    #True for matched observation and False for all other observations
-    is_source = is_source_eruption(is_source_flare, is_source_cme)
+    match_status = OUTCOME_MATCH_STATUS[outcome]
 
-    #Appropriate observed probability for prediction window, etc
+    #Check if match status and values already set to a status we do not want to overwrite
+    if sphinx.sep_match_status[thresh_key] != "":
+        if OUTCOME_PRIORITY[match_status] <= OUTCOME_PRIORITY[sphinx.sep_match_status[thresh_key]]:
+            sphinx.sep_match_status[thresh_key] = match_status
+        else:
+            return None
+    else:
+        sphinx.sep_match_status[thresh_key] = match_status
+
+    sphinx.sep_match_status[thresh_key] = match_status
+    sphinx.match_how = match_how
+
+    #PROBABILITY: Observed probability for prediction window
     prob = cl.Probability(None, 0.0, thresh['threshold'],
             thresh['threshold_units'])
-
-    #Prediction window does not overlap with observation
-    if not is_win_overlap: # this code is never touched! -- LS-code-comment -- should be now, KW
-        sep_status = None
-        prob.probability_value = np.nan
-        sphinx.observed_probability[thresh_key] = prob
-        sphinx.observed_probability_source[thresh_key] = observation_obj.source
-
-        #Prediction is associated with an observed SEP event, but
-        #the prediction window didn't include the SEP event in it.
-        if is_source:
-            sphinx.sep_match_status[thresh_key] = "Trigger associated with observed SEP but SEP not in prediction window"
-        else:
-            #This most likely occurs if an SEP event with within 72 hours of the
-            #forecast flare/CME trigger, but was not caused by the same flare/CME.
-            #There would be an earlier observation in the prediction window that gives
-            #the right match status. Don't want to overwrite.
-            #So, if match status not already set by comparison with a previous observation.
-            if sphinx.sep_match_status[thresh_key] == "":
-                sphinx.sep_match_status[thresh_key] = "Observation not in prediction window"
-        return sep_status
-        
-    #Prediction and observation windows overlap
-    #If ongoing SEP event at start of prediction window, no match
-    if is_sep_ongoing:
-        sep_status = False
-        prob.probability_value = np.nan #ongoing event
-        sphinx.observed_probability[thresh_key] = prob
-        sphinx.observed_probability_source[thresh_key] =\
-            observation_obj.source
-        sphinx.sep_match_status[thresh_key] = "Ongoing SEP Event"
-        
-        return sep_status
+    probability = PROBABILITY_RESULTS[outcome]
+    prob.probability_value = probability
+    sphinx.observed_probability[thresh_key] = prob
+    sphinx.observed_probability_source[thresh_key] = observation_obj.source
 
 
-    #No threshold crossing in prediction window, no SEP event
-    if not contains_thresh_cross:
-        sep_status = False
-        prob.probability_value = 0.0
-        sphinx.observed_probability[thresh_key] = prob
-        sphinx.observed_probability_source[thresh_key] =\
-            observation_obj.source
-        if is_source == False or is_source is None:
-            sphinx.sep_match_status[thresh_key] = "No SEP Event"
-        elif is_source:
-            sphinx.sep_match_status[thresh_key] = "No SEP Event (SubEvent)"
-        return sep_status
+    #SEP START TIME AND THRESHOLD CROSSING
+    sep_status = SEP_START_RESULTS[outcome]
     
-    #If there is a threshold crossing in the prediction window
-    if contains_thresh_cross:
-        #The triggers and inputs must all be before threshold crossing
-        if trigger_input_start is not None and not trigger_input_start:
-            sep_status = None
-            prob.probability_value = np.nan
-            sphinx.observed_probability[thresh_key] = prob
-            sphinx.observed_probability_source[thresh_key] = observation_obj.source
-            sphinx.sep_match_status[thresh_key] = "Trigger/Input after Observed Phenomenon"
-            return sep_status
+    #If SEP Event - save observed threshold crossing time and start time
+    #Threshold crossing time and start time are usually the same timestamp, but
+    #I suppose it would be possible for them to differ if observations constructed
+    #in some way other than FetchSEP.
+    if sep_status:
+        #Threshold Crossing
+        threshold_crossing_time = pd.NaT
+        for th in observation_obj.threshold_crossings:
+            if th.threshold != thresh['threshold']:
+                continue
+            sphinx.observed_match_sep_source[thresh_key] = observation_obj.source
+            sphinx.observed_threshold_crossing[thresh_key] = th
 
-        #Model doesn't use flare/CME triggers; default to old logic
-        elif trigger_input_start and is_source is None and is_eruption_in_range is None:
-            sphinx.sep_match_status[thresh_key] = "SEP Event"
-            prob.probability_value = 1.0
-            sphinx.observed_probability[thresh_key] = prob
-            sphinx.observed_probability_source[thresh_key] = observation_obj.source
-            sep_status = True #match with SEP due to overlap
 
-        #If known that this forecast and observation are a match because they are
-        #both associated with the same flare or same CME
-        elif is_source is not None:
-            sphinx.match_how = "Known SEP Trigger"
-            if is_source:
-                sphinx.sep_match_status[thresh_key] = "SEP Event"
-                prob.probability_value = 1.0
-                sphinx.observed_probability[thresh_key] = prob
-                sphinx.observed_probability_source[thresh_key] = observation_obj.source
-                sep_status = True
-            else:
-                sep_status = None
-                sphinx.sep_match_status[thresh_key] = "Trigger not associated with observed SEP"
-                prob.probability_value = 0.0
-                sphinx.observed_probability[thresh_key] = prob
-                sphinx.observed_probability_source[thresh_key] = observation_obj.source
-                return sep_status
+        #Start time
+        start_time = pd.NaT
+        for event in observation_obj.event_lengths:
+            if event.threshold != thresh['threshold']:
+                continue
+            sphinx.observed_match_sep_source[thresh_key] = observation_obj.source
+            sphinx.observed_start_time[thresh_key] = event.start_time
 
-        #If prediction does not use flare or CME triggers OR observations didn't include
-        #any associated triggers, then revert to old logic
-        elif is_source is None and is_eruption_in_range is not None:
-            #The eruption must occur in the right time range
-            if not is_eruption_in_range:
-                sep_status = None
-                prob.probability_value = 0.0
-                sphinx.observed_probability[thresh_key] = prob
-                sphinx.observed_probability_source[thresh_key] = observation_obj.source
-                sphinx.sep_match_status[thresh_key] = "Eruption Out of Range"
-                return sep_status
-            else:
-                sep_status = True
-                prob.probability_value = 1.0
-                sphinx.observed_probability[thresh_key] = prob
-                sphinx.observed_probability_source[thresh_key] = observation_obj.source
-                sphinx.sep_match_status[thresh_key] = "SEP Event"
- 
-        #No trigger/eruption information, but the other triggers and inputs are before
-        #the SEP start
-        else:
-            sphinx.sep_match_status[thresh_key] = "SEP Event"
-            prob.probability_value = 1.0
-            sphinx.observed_probability[thresh_key] = prob
-            sphinx.observed_probability_source[thresh_key] = observation_obj.source
-            sep_status = True
- 
- 
- 
-    #Make is here it sep_status = True and match status of SEP Event
-    #logging
-    logger.debug("Prediction window: " + str(sphinx.prediction.prediction_window_start)
-        + " to " + str(sphinx.prediction.prediction_window_end))
-    #All clear status
-    logger.debug("Observed SEP event matched:")
-    logger.debug("  " + observation_obj.source)
-    logger.debug(sphinx.sep_match_status)
 
-    #FOR IDENTIFIED SEP EVENTS;  match status = "SEP Event"
-    #Threshold Crossing
-    threshold_crossing_time = pd.NaT
-    for th in observation_obj.threshold_crossings:
-        if th.threshold != thresh['threshold']:
-            continue
-        sphinx.observed_match_sep_source[thresh_key] = observation_obj.source
-        sphinx.observed_threshold_crossing[thresh_key] = th
- 
- 
-    #Start time
-    start_time = pd.NaT
-    for event in observation_obj.event_lengths:
-        if event.threshold != thresh['threshold']:
-            continue
-        sphinx.observed_match_sep_source[thresh_key] = observation_obj.source
-        sphinx.observed_start_time[thresh_key] = event.start_time
+        #logging
+        logger.debug("Prediction window: " + str(sphinx.prediction.prediction_window_start)
+            + " to " + str(sphinx.prediction.prediction_window_end))
+        logger.debug(f"Observed SEP event matched (sep start): {sep_status} {sphinx.sep_match_status[thresh_key]} {observation_obj.source}")
+
 
     return sep_status
 
 
+######## SEP END TIME ########
+#Match observation to forecast - match SEP start?
+#False - No Event
+#True - Event
+#None - Do not evaluate
+#Should not get ongoing event status here. It is fine if an event is
+#ongoing. Counts as match to SEP Event for end time. Decided it would be confusing
+#to list a match status of Ongoing SEP and allow a match while Ongoing SEP
+#for All Clear or start time means the forecast and observation aren't a match.
+SEP_END_RESULTS = {
+    Outcome.NO_SEP_EVENT:                             False,
+    Outcome.NO_SEP_EVENT_SUBEVENT:                    False,
+    Outcome.TRIGGER_ASSOCIATED_SEP_NOT_IN_PREDICTION_WINDOW: None,
+    Outcome.TRIGGER_INPUT_AFTER_OBSERVED_PHENOMENON:  None,
+    Outcome.TRIGGER_NOT_ASSOCIATED_WITH_OBSERVED_SEP: False, #No SEP Event
+    Outcome.ERUPTION_OUT_OF_RANGE:                    False, #No SEP Event
+    Outcome.SEP_EVENT:                                True,
+    Outcome.CANNOT_EVALUATE:                          None,
+    Outcome.ONGOING_SEP_EVENT:                        True,
+}
 
-def match_sep_end_time(sphinx, observation_obj, thresh, is_win_overlap,
-    is_eruption_in_range, trigger_input_end, is_pred_sep_overlap,
-    is_source_flare, is_source_cme):
+
+def match_sep_end(thresh, sphinx, observation_obj,
+    is_source_flare, is_source_cme,
+    is_eruption_in_range,
+    prediction_window_sep_overlap,
+    trigger_before, input_before,
+    is_subevent):
     """ Apply criteria to determine if a forecast occurs prior to SEP
         end time and extract observed end time.
                
-       Matching:
-        - Prediction window overlaps with observation
-        - There is a threshold crossing in the prediction window OR
-            there is an ongoing SEP event at the start of the prediction window
-        - Eruption is associated with observed SEP (if known)
-        - Last eruption within 48 hrs - 15 mins before threshold crossing
-        - The last trigger/input time if before the end time
 
     Input:
         
@@ -2443,118 +2506,61 @@ def match_sep_end_time(sphinx, observation_obj, thresh, is_win_overlap,
     if sphinx.end_time_match_status[thresh_key] == "SEP Event":
         return None
 
-    end_status = None
- 
-    #Check is prediction triggered by flare or CME known to be associated with
-    #observed SEP event.
-    #is_source controls the logic if it is not None
-    #Will be all None for every observation in prediction window or
-    #True for matched observation and False for all other observations
-    is_source = is_source_eruption(is_source_flare, is_source_cme)
 
-    #Prediction window does not overlap with observation
-    if not is_win_overlap: # this code is never touched! -- LS-code-comment -- should be now, KW
-        end_status = None
-        #Prediction is associated with an observed SEP event, but
-        #the prediction window didn't include the SEP event in it.
-        if is_source:
-            sphinx.end_time_match_status[thresh_key] = "Trigger associated with observed SEP but SEP not in prediction window"
+    #How does the observation compare to the forecast?
+    outcome, match_how = match_forecast_to_observation('sep_end', observation_obj,
+        is_source_flare, is_source_cme, is_eruption_in_range, prediction_window_sep_overlap,
+        trigger_before, input_before, is_subevent)
+
+
+    match_status = OUTCOME_MATCH_STATUS[outcome]
+
+    #Check if match status and values already set to a status we do not want to overwrite
+    if sphinx.end_time_match_status[thresh_key] != "":
+        if OUTCOME_PRIORITY[match_status] <= OUTCOME_PRIORITY[sphinx.end_time_match_status[thresh_key]]:
+            sphinx.end_time_match_status[thresh_key] = match_status
         else:
-            #This most likely occurs if an SEP event with within 72 hours of the
-            #forecast flare/CME trigger, but was not caused by the same flare/CME.
-            #There would be an earlier observation in the prediction window that gives
-            #the right match status. Don't want to overwrite.
-            #So, if match status not already set by comparison with a previous observation.
-            if sphinx.end_time_match_status[thresh_key] == "":
-                sphinx.end_time_match_status[thresh_key] = "Observation not in prediction window"
-        return end_status
-
-
-
-    #The prediction window must overlap with an SEP event
-    if not is_pred_sep_overlap:
-        if is_source == False or is_source is None:
-            end_status = False #no SEP event, no values
-            sphinx.end_time_match_status[thresh_key] = "No SEP Event"
-            return end_status
-        elif is_source:
-            end_status = None
-            sphinx.end_time_match_status[thresh_key] = "Trigger associated with observed SEP but SEP not in prediction window"
-            return end_status
- 
-    #The triggers and inputs must all be before threshold crossing
-    if trigger_input_end is not None and not trigger_input_end:
-        end_status = None
-        sphinx.end_time_match_status[thresh_key] = "Trigger/Input after Observed Phenomenon"
-        return end_status
-
-    #Model doesn't use flare/CME triggers; default to old logic
-    elif trigger_input_end and is_source is None and is_eruption_in_range is None:
-        sphinx.end_time_match_status[thresh_key] = "SEP Event"
-        end_status = True #match with SEP due to overlap
-
-    #If known that this forecast and observation are a match because they are
-    #both associated with the same flare or same CME
-    elif is_source is not None:
-        sphinx.match_how = "Known SEP Trigger"
-        if is_source:
-            sphinx.end_time_match_status[thresh_key] = "SEP Event"
-            end_status = True
-        else:
-            end_status = None
-            sphinx.end_time_match_status[thresh_key] = "Trigger not associated with observed SEP"
-            return end_status
-
-    #If there is an SEP event, the eruption must occur in the right time range
-    elif is_source is None and is_eruption_in_range is not None:
-        if not is_eruption_in_range:
-            end_status = None
-            sphinx.end_time_match_status[thresh_key] = "Eruption Out of Range"
-            return end_status
-        else:
-            end_status = True
-            sphinx.end_time_match_status[thresh_key] = "SEP Event"
-
-    #No trigger/eruption information, but the other triggers and inputs are before
-    #the SEP start
+            return None
     else:
-        end_status = True
-        sphinx.end_time_match_status[thresh_key] = "SEP Event"
- 
- 
-    #Get here is end_status = True and match status is SEP Event
-    #Matched End Time
-    logger.debug("Observed SEP end time matched:")
-    logger.debug("  " + observation_obj.source)
-    logger.debug(sphinx.end_time_match_status)
-
-    #Start time and channel fluence and duraction
-    end_time = pd.NaT
-    for i in range(len(observation_obj.event_lengths)):
-        event = observation_obj.event_lengths[i]
-        if event.threshold != thresh['threshold']:
-            continue
-        sphinx.observed_match_sep_source[thresh_key] = observation_obj.source
-        sphinx.observed_event_length[thresh_key] = event
-        sphinx.observed_end_time[thresh_key] = event.end_time
-        sphinx.observed_time_profile[thresh_key] = observation_obj.source
-        sphinx.observed_duration[thresh_key] =\
-            (event.end_time - event.start_time).total_seconds()/(60.*60.)
+        sphinx.end_time_match_status[thresh_key] = match_status
 
 
-    fluence = np.nan
-    for fl in observation_obj.fluences:
-        if fl.threshold != thresh['threshold']:
-            continue
-        sphinx.observed_fluence[thresh_key] = fl
+    sphinx.end_time_match_status[thresh_key] = match_status
+    sphinx.match_how = match_how
+
+    end_status = SEP_END_RESULTS[outcome]
 
 
-    #Fluence spectra
-    spectrum = None
-    for flsp in observation_obj.fluence_spectra:
-        if flsp.threshold_start != thresh['threshold']:
-            continue
-        sphinx.observed_fluence_spectrum[thresh_key] = flsp
+    if end_status:
+        #SEP end time and duration
+        for i in range(len(observation_obj.event_lengths)):
+            event = observation_obj.event_lengths[i]
+            if event.threshold != thresh['threshold']:
+                continue
+            sphinx.observed_match_sep_end_source[thresh_key] = observation_obj.source
+            sphinx.observed_event_length[thresh_key] = event
+            sphinx.observed_end_time[thresh_key] = event.end_time
+            sphinx.observed_time_profile[thresh_key] = observation_obj.source
+            sphinx.observed_duration[thresh_key] =\
+                (event.end_time - event.start_time).total_seconds()/(60.*60.)
+
+        #Fluence in energy channel
+        for fl in observation_obj.fluences:
+            if fl.threshold != thresh['threshold']:
+                continue
+            sphinx.observed_fluence[thresh_key] = fl
+
+        #Fluence spectra
+        for flsp in observation_obj.fluence_spectra:
+            if flsp.threshold_start != thresh['threshold']:
+                continue
+            sphinx.observed_fluence_spectrum[thresh_key] = flsp
+
+
+        #logging
+        logger.debug("Prediction window: " + str(sphinx.prediction.prediction_window_start)
+            + " to " + str(sphinx.prediction.prediction_window_end))
+        logger.debug(f"Observed SEP event matched (sep end): {end_status} {sphinx.end_time_match_status[thresh_key]} {observation_obj.source}")
 
     return end_status
 
@@ -2627,6 +2633,8 @@ def get_max_in_pw(tpdf, pw_st, pw_end):
             :max_flux_time: (pandas datetime) time of max flux
         
     """
+    if tpdf.empty: return np.nan, pd.NaT
+
     sub = tpdf
     sub = sub.loc[(sub["Time"] < pw_end) & (sub["Time"] >= pw_st)]
     sub = sub.dropna(subset=['Flux'])
@@ -2737,22 +2745,18 @@ def calculate_derived_quantities(sphinx):
     max_flux, max_flux_time = get_max_in_pw(tpdf, pw_st, pw_end)
     sphinx.observed_max_flux_in_prediction_window.intensity = max_flux
     sphinx.observed_max_flux_in_prediction_window.time = max_flux_time
-    sphinx.max_flux_in_prediction_window_match_status =\
-        sphinx.end_time_match_status
+    sphinx.max_flux_in_prediction_window_match_status = sphinx.end_time_match_status
     if not pd.isnull(pred_peak_intensity):
         sphinx.observed_max_flux_in_prediction_window.units = sphinx.prediction.peak_intensity.units
     if not pd.isnull(pred_peak_intensity_max):
         sphinx.observed_max_flux_in_prediction_window.units = sphinx.prediction.peak_intensity_max.units
 
-    if pd.isnull(pred_point_intensity):
-        return status
-        
-    point_time = sphinx.prediction.point_intensity.time
-    obs_point_flux = get_flux_at_point(tpdf, pw_st, pw_end, point_time)
-    sphinx.observed_point_intensity.intensity = obs_point_flux
-    sphinx.observed_point_intensity.time = point_time
-    sphinx.observed_point_intensity.units =\
-        sphinx.prediction.point_intensity.units
+    if not pd.isnull(pred_point_intensity):
+        point_time = sphinx.prediction.point_intensity.time
+        obs_point_flux = get_flux_at_point(tpdf, pw_st, pw_end, point_time)
+        sphinx.observed_point_intensity.intensity = obs_point_flux
+        sphinx.observed_point_intensity.time = point_time
+        sphinx.observed_point_intensity.units = sphinx.prediction.point_intensity.units
     
     return status
 
@@ -3681,6 +3685,11 @@ def setup_match_all_forecasts(all_energy_channels, obs_objs, obs_values, model_o
 
                 ######### FLARE/CME BEFORE SEP START ###############
                 #Is the eruption (flare/cme) before the threshold crossing?
+                #Provides the time difference between the eruption and the threshold
+                #crossing to determine if the eruption is in range for a SEP.
+                #This is required for matching if flare/CME associations are not
+                #provided with observations.
+                #Is the eruption in a reasonable range to be the cause of a SEP event?
                 eruption_before_threshold_crossing(sphinx, fcast, obs_values,
                             observation_objs, energy_key, fcast_thresh)
 
@@ -3688,30 +3697,19 @@ def setup_match_all_forecasts(all_energy_channels, obs_objs, obs_values, model_o
                 ################## PREDICTION WINDOW ##############
                 observed_ongoing_event(sphinx, fcast, obs_values, observation_objs,
                     energy_key, fcast_thresh)
-                
+            
+                ############ IS A SUBEVENT FOR THIS THRESHOLD ########
+                is_subevent(sphinx, obs_values, energy_key, fcast_thresh)
 
-                ############ MATCHING AND EXTRACTING OBSERVED VALUES#######
-                #Loop over all observations inside the prediction window
-                #indices will be keys
-                sphinx.is_eruption_in_range[thresh_key] = []
-                sphinx.trigger_input_start[thresh_key] = []
-                sphinx.trigger_input_end[thresh_key] = []
-                for i in range(len(sphinx.overlapping_indices)): #index of overlapping obs
-                    #Bool for eruption 24 hours to a few mins before
-                    #threshold crossing.
-                    #None if no SEP event
-                    sphinx.is_eruption_in_range[thresh_key].append( eruption_in_range(sphinx.time_difference_eruptions_threshold_crossing[thresh_key][i]))
-                          
-
-                    #Is the last trigger or input before the threshold crossing
-                    #None if no SEP event
-                    sphinx.trigger_input_start[thresh_key].append( last_before_start(sphinx.triggers_before_threshold_crossing[thresh_key][i],
-                        sphinx.inputs_before_threshold_crossing[thresh_key][i]))
-                    
-                    #Is the last trigger or input before the SEP end
-                    #None if no SEP event
-                    sphinx.trigger_input_end[thresh_key].append( last_before_end(sphinx.triggers_before_sep_end[thresh_key][i],
-                        sphinx.inputs_before_sep_end[thresh_key][i]))
+#                ############ MATCHING AND EXTRACTING OBSERVED VALUES#######
+#                #Loop over all observations inside the prediction window
+#                #indices will be keys
+#                sphinx.is_eruption_in_range[thresh_key] = []
+#                for i in range(len(sphinx.overlapping_indices)): #index of overlapping obs
+#                    #Bool for eruption 24 hours to a few mins before
+#                    #threshold crossing.
+#                    #None if no SEP event
+#                    sphinx.is_eruption_in_range[thresh_key].append( eruption_in_range(sphinx.time_difference_eruptions_threshold_crossing[thresh_key][i]))
 
 
             #No thresholds matched between observations and forecast
@@ -3838,7 +3836,7 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                 sphinx = evaluated_sphinx[model][energy_key][ii]
                 # True ONCE THE INNER LOOP BODY HAS RUN (SEE calculate_derived_quantities BELOW)
                 matched_any = False
-
+                
                 for fcast_thresh in sphinx.thresholds:
                     #already accounts for mismatch and whether observations
                     #have same thresholds; sorting done in setup
@@ -3854,9 +3852,20 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                         #prediction windows. All necessary arrays are the same length
                         #as sphinx.overlapping_indices and correspond to the observation
                         #objects at those indices in the observation dictionary.
+                        #If forecast was matched to observation by explicitly matching the flare/CME
+                        #trigger with the known flare/CME of the observed SEP event, then only the
+                        #matched observation containing the SEP event will be included in the
+                        #overlapping_indices and all associated arrays.
                        
                         obs_idx = sphinx.overlapping_indices[i]
  
+                        #If a subevent is present in a matched observation, check if it
+                        #overlaps with the forecast prediction window.
+                        if sphinx.is_subevent[thresh_key][i]:
+                            subevent_overlaps = any_sep_events_in_prediction_window(sphinx.prediction, observation_objs[obs_idx])
+                            if not subevent_overlaps:
+                                sphinx.is_subevent[thresh_key][i] = False
+
                         ###ONSET PEAK & MAX FLUX
                         #Prediction window overlaps with observation
                         #Last eruption within appropriate time range before
@@ -3866,29 +3875,31 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                         #The last trigger/input time if before the observed peak
                         #intensity
                         #ONSET PEAK
-                        #peak_criteria is True, False, None indicating a match
-                        #with an observation or None if no SEP event observed
-                        peak_criteria = match_observed_onset_peak(sphinx,
+                        #peak_status is True, False indicating a match
+                        #with an observed SEP Event or SubEvent
+                        peak_status = match_observed_peak('peak_intensity', sphinx,
                             observation_objs[obs_idx],
+                            sphinx.is_source_flare[i],
+                            sphinx.is_source_cme[i],
                             sphinx.is_eruption_in_range[thresh_key][i],
+                            sphinx.prediction_window_sep_overlap[thresh_key][i],
                             sphinx.triggers_before_peak_intensity[i],
                             sphinx.inputs_before_peak_intensity[i],
-                            sphinx.prediction_window_sep_overlap[thresh_key][i],
-                            sphinx.is_source_flare[i],
-                            sphinx.is_source_cme[i])
+                            sphinx.is_subevent[thresh_key][i])
                         
                        
                         #MAX FLUX
-                        #max_criteria is True, False, None indicating a match
-                        #with an observation or None if no SEP event observed
-                        max_criteria = match_observed_max_flux(sphinx,
+                        #max_status is True, False indicating a match
+                        #with an observed SEP Event or SubEvent
+                        max_status = match_observed_peak('peak_intensity_max', sphinx,
                             observation_objs[obs_idx],
+                            sphinx.is_source_flare[i],
+                            sphinx.is_source_cme[i],
                             sphinx.is_eruption_in_range[thresh_key][i],
+                            sphinx.prediction_window_sep_overlap[thresh_key][i],
                             sphinx.triggers_before_peak_intensity_max[i],
                             sphinx.inputs_before_peak_intensity_max[i],
-                            sphinx.prediction_window_sep_overlap[thresh_key][i],
-                            sphinx.is_source_flare[i],
-                            sphinx.is_source_cme[i])
+                            sphinx.is_subevent[thresh_key][i])
                         
                         
                         #ALL CLEAR
@@ -3896,42 +3907,58 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                         #False if observed SEP event that meets criteria,
                         #None - if ongoing event at start of prediction window
                         all_clear_status = match_all_clear(sphinx,
-                            observation_objs[obs_idx], sphinx.is_win_overlap[i],
-                            sphinx.is_eruption_in_range[thresh_key][i],
-                            sphinx.trigger_input_start[thresh_key][i],
-                            sphinx.threshold_crossed_in_pred_win[thresh_key][i],
-                            sphinx.observed_ongoing_events[thresh_key][i],
+                            observation_objs[obs_idx],
                             sphinx.is_source_flare[i],
-                            sphinx.is_source_cme[i])
+                            sphinx.is_source_cme[i],
+                            sphinx.is_eruption_in_range[thresh_key][i],
+                            sphinx.prediction_window_sep_overlap[thresh_key][i],
+                            sphinx.triggers_before_threshold_crossing[thresh_key][i],
+                            sphinx.inputs_before_threshold_crossing[thresh_key][i],
+                            sphinx.is_subevent[thresh_key][i],
+                            sphinx.threshold_crossed_in_pred_win[thresh_key][i])
+                            
 
-                        #SEP QUANTITIES RELATED TO START TIME
-                        sep_status = match_sep_quantities(sphinx, observation_objs[obs_idx],
-                            fcast_thresh, sphinx.is_win_overlap[i],
-                            sphinx.is_eruption_in_range[thresh_key][i],
-                            sphinx.trigger_input_start[thresh_key][i],
-                            sphinx.threshold_crossed_in_pred_win[thresh_key][i],
-                            sphinx.observed_ongoing_events[thresh_key][i],
+                        #SEP START TIME, THRESHOLD CROSSING TIME, PROBABILITY
+                        sep_status = match_sep_start(fcast_thresh, sphinx,
+                            observation_objs[obs_idx],
                             sphinx.is_source_flare[i],
-                            sphinx.is_source_cme[i])
+                            sphinx.is_source_cme[i],
+                            sphinx.is_eruption_in_range[thresh_key][i],
+                            sphinx.prediction_window_sep_overlap[thresh_key][i],
+                            sphinx.triggers_before_threshold_crossing[thresh_key][i],
+                            sphinx.inputs_before_threshold_crossing[thresh_key][i],
+                            sphinx.is_subevent[thresh_key][i],
+                            sphinx.threshold_crossed_in_pred_win[thresh_key][i])
 
                         #Save observed SEP event
                         if sep_status == True:
                             if sphinx.observed_threshold_crossing[thresh_key].crossing_time\
                             not in observed_sep_events[model][energy_key][thresh_key]:
                                 observed_sep_events[model][energy_key][thresh_key].append(sphinx.observed_threshold_crossing[thresh_key].crossing_time)
+            
+                            #If prediction not triggered by flare or CME, save observed flare and/or CME to sphinx object
+                            #for export into the SPHINX dataframe to aid users to interpret results
+                            if sphinx.is_source_flare[i] == None and sphinx.is_source_cme[i] == None:
+                                set_last_observed_flare(sphinx, observation_objs, obs_idx)
+                                set_last_observed_cme(sphinx, observation_objs, obs_idx)
 
-                        #SEP END TIME
-                        end_status = match_sep_end_time(sphinx, observation_objs[obs_idx],
-                            fcast_thresh, sphinx.is_win_overlap[i],
-                            sphinx.is_eruption_in_range[thresh_key][i],
-                            sphinx.trigger_input_end[thresh_key][i],
-                            sphinx.prediction_window_sep_overlap[thresh_key][i],
+
+                        #SEP END TIME, FLUENCE, FLUENCE SPECTRUM, DURATION, TIME PROFILES
+                        end_status = match_sep_end(fcast_thresh, sphinx,
+                            observation_objs[obs_idx],
                             sphinx.is_source_flare[i],
-                            sphinx.is_source_cme[i])
-                        matched_any = True
+                            sphinx.is_source_cme[i],
+                            sphinx.is_eruption_in_range[thresh_key][i],
+                            sphinx.prediction_window_sep_overlap[thresh_key][i],
+                            sphinx.triggers_before_sep_end[thresh_key][i],
+                            sphinx.inputs_before_sep_end[thresh_key][i],
+                            sphinx.is_subevent[thresh_key][i])
+                            
+                        matched_any = True #Indicate SPHINX object being populated
 
-                # THE DERIVED QUANTITIES DON'T DEPEND ON THE THRESHOLD OR OBSERVATION IN THE LOOPS,
+                # THE DERIVED QUANTITIES DON'T DEPEND ON THE THRESHOLD OR OBSERVATIONS IN THE LOOPS,
                 # SO CALCULATE THEM ONCE PER FORECAST, AFTER THE LOOPS.
+                # Max flux in prediction window, point intensity
                 if matched_any:
                     derived_status = calculate_derived_quantities(sphinx)
 
