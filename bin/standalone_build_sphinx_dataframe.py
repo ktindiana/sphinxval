@@ -22,6 +22,7 @@ import pyarrow.parquet as pq
 from sphinxval.utils import config as cfg
 from sphinxval.utils import partition_io
 from sphinxval.utils import validation
+from sphinxval.utils import validation_json_handler as vjson
 
 #Create logger
 logger = logging.getLogger(__name__)
@@ -47,6 +48,11 @@ parser.add_argument("--Threshold", type=str, default=None,
         help="Only rows for this threshold (exact 'Threshold Key' value).")
 parser.add_argument("--List", action="store_true",
         help="List every model, energy channel and threshold with its number of rows, then stop.")
+parser.add_argument("--StartDate", type=str, default=None,
+        help="Extract a date range from the SPHINX dataframe.")
+parser.add_argument("--EndDate", type=str, default=None,
+        help="Extract a date range from the SPHINX dataframe.")
+
 
 
 def partition_files(partitionpath):
@@ -88,7 +94,7 @@ def csv_name(model=None, energy_key=None, thresh_key=None):
 
 
 def write_evaluated_csv(partitionpath=None, outdir=None, model=None, energy_key=None,
-    thresh_key=None):
+    thresh_key=None, startdate=None, enddate=None):
     """ Write SPHINX_evaluated to a csv file.
 
         WITHOUT FILTERS, THE PARTITION FILES ARE WRITTEN ONE AT A TIME TO SAVE MEMORY. THE FULL
@@ -116,10 +122,21 @@ def write_evaluated_csv(partitionpath=None, outdir=None, model=None, energy_key=
     filepath = os.path.join(outdir, csv_name(model, energy_key, thresh_key))
     temppath = filepath + '.partial'
 
+    if startdate != None and enddate != None:
+        startdate = vjson.str_to_datetime(startdate)
+        enddate = vjson.str_to_datetime(enddate)
+
     if model is None and energy_key is None and thresh_key is None:
         nrows = 0
         for i, f in enumerate(files):
             frame = partition_io._read_table_safe(f)[0].reindex(columns=columns)
+            
+            if not pd.isnull(startdate) and not pd.isnull(enddate):
+                # Filter entries between start_date and end_date (inclusive)
+                frame_dates = pd.to_datetime(frame['Prediction Window End'])
+                mask = (frame_dates >= pd.to_datetime(startdate)) & (frame_dates < pd.to_datetime(enddate))
+                frame = frame.loc[mask]
+            
             frame.to_csv(temppath, mode='w' if i == 0 else 'a', header=(i == 0), index=False)
             nrows += len(frame)
             logger.info('Wrote %d rows from %s' % (len(frame), os.path.basename(f)))
@@ -133,6 +150,15 @@ def write_evaluated_csv(partitionpath=None, outdir=None, model=None, energy_key=
             return None, 0
         df = df.reindex(columns=columns)
         df = df.sort_values(by=SORT_COLUMNS, ascending=True)
+        
+        #IF DATES ARE SPECIFIED
+        #Extract forecasts with the prediction windows overlapping with the startdate and
+        #completely contained within the enddate - simulates how SPHINX would process forecasts
+        #in real time, assuming the time before the startdate was covered and the time after
+        #the end date was not available yet.
+        if not pd.isnull(startdate) and not pd.isnull(enddate):
+            df = df.loc[(df['Prediction Window End'] >= startdate) & (df['Prediction Window End'] < enddate)]
+            
         df.to_csv(temppath, index=False)
         nrows = len(df)
 
@@ -150,7 +176,7 @@ if __name__ == "__main__":
             print(list_keys(args.PartitionPath).to_string(index=False))
     else:
         filepath, nrows = write_evaluated_csv(args.PartitionPath, args.OutputDir, args.Model,
-            args.EnergyChannel, args.Threshold)
+            args.EnergyChannel, args.Threshold, args.StartDate, args.EndDate)
         if filepath is None:
             print('No rows match; nothing written. --List shows the exact values to use.')
         else:

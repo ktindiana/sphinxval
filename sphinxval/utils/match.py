@@ -1840,9 +1840,37 @@ def is_subevent(sphinx, obs_values, energy_key, threshold):
     if sphinx.overlapping_indices:
         for ix in sphinx.overlapping_indices:
             sphinx.is_subevent[thresh_key].append(subevent[ix])
+            
+            #sphinx.is_subevent[thresh_key].extend(obs['subevent'].iloc[sphinx.overlapping_indices].to_list())
 
     return
 
+
+def any_sep_events_in_prediction_window(fcast, obs_obj):
+    """ If there are any event_lengths in observation_obj, check if
+        they overlap with the prediction window. This is to supplement 
+        whether a SubEvent the is present in the observations occurs 
+        inside a forecast prediction window.
+        
+    """
+    pred_win_st = fcast.prediction_window_start
+    pred_win_end = fcast.prediction_window_end
+
+    if len(obs_obj.event_lengths) == 0:
+        return False
+
+    overlaps = False
+    for ev in obs_obj.event_lengths:
+        overlap_start = (ev.start_time >= pd.Timestamp(pred_win_st))\
+            & (ev.start_time <= pd.Timestamp(pred_win_end))
+        overlap_end = (ev.end_time >= pd.Timestamp(pred_win_st))\
+            & (ev.start_time <= pd.Timestamp(pred_win_end))
+
+        is_overlap = overlap_start | overlap_end
+        if is_overlap:
+            overlaps = True
+
+    return overlaps
 
 
 ###### MATCHING AND EXTRACTING OBSERVED VALUES ########
@@ -3831,6 +3859,13 @@ def match_all_forecasts(all_energy_channels, model_names, obs_objs,
                        
                         obs_idx = sphinx.overlapping_indices[i]
  
+                        #If a subevent is present in a matched observation, check if it
+                        #overlaps with the forecast prediction window.
+                        if sphinx.is_subevent[thresh_key][i]:
+                            subevent_overlaps = any_sep_events_in_prediction_window(sphinx.prediction, observation_objs[obs_idx])
+                            if not subevent_overlaps:
+                                sphinx.is_subevent[thresh_key][i] = False
+
                         ###ONSET PEAK & MAX FLUX
                         #Prediction window overlaps with observation
                         #Last eruption within appropriate time range before
