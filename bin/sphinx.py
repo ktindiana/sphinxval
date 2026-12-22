@@ -1,3 +1,8 @@
+import numpy as np
+# NUMPY 2 PRINTS SCALARS AS np.float64(...). KEEP THE NUMPY 1.x TEXT SO THE STRING-BASED
+# DUPLICATE CHECKS (dums.feeder_from_sphinx, duplicates._make_hashable) AND OUTPUT TEXT MATCH HISTORY.
+if int(np.__version__.split(".")[0]) >= 2:
+    np.set_printoptions(legacy="1.25")
 import sphinxval.sphinx
 import argparse
 import logging

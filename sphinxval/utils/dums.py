@@ -298,7 +298,7 @@ def feeder_from_sphinx(sphinx_df):
     # dum_dfs IS EMPTY AND dum_df IS JUST sphinx_df (DEDUPED, REINDEXED),
     # RATHER THAN THE PREVIOUS VERSION'S UnboundLocalError.
     dum_df = pd.concat([sphinx_df] + dum_dfs, ignore_index=True)
-    dum_df = dum_df.loc[dum_df.astype(str).drop_duplicates().index]
+    dum_df = dum_df.loc[dum_df.astype(object).where(dum_df.notna(), None).astype(str).drop_duplicates().index]
 
     return dum_df, dum_profs
 
@@ -371,7 +371,7 @@ def canonical_prof_dum(df):
             if len(unique_triggers) != 0:
                 for i in range(len(unique_triggers)):
                     
-                    trigger_df = unique_triggers.iloc[i].to_frame().T
+                    trigger_df = unique_triggers.iloc[[i]]
 
                     # For some reason reading in from a resume file and newly matched runs don't have the same type for CME Start Time???????/??
                     for cols in trigger_columns:
@@ -651,7 +651,8 @@ def triggered_dum_workflow(sphinx_df):
             
             current_trigger = unique_triggers.iloc[i]
             trigger_dict = current_trigger.to_dict()
-            trigger_df = unique_triggers.iloc[i].to_frame().T
+            trigger_df = unique_triggers.iloc[[i]]
+
             submodel_names = determine_dum_submodel(current_trigger, available_energies)
             if submodel_names == []:
                 pass
@@ -1257,7 +1258,7 @@ def median_peak_dum(df):
                 for i in range(len(unique_triggers)):
                     
                    
-                    trigger_df = unique_triggers.iloc[i].to_frame().T
+                    trigger_df = unique_triggers.iloc[[i]]
                    
                     # For some reason reading in from a resume file and newly matched runs don't have the same type for CME Start Time???????/??
                     for cols in trigger_columns:
